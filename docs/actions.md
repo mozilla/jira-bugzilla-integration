@@ -180,12 +180,22 @@ with that `jira_project_key` in every environment. Values there win over the act
   - an issue is never linked to its own parent Epic (the parent says it);
   - nested metabugs become "blocks" links between their Epics, since Jira cannot put an Epic under
     an Epic;
-  - bugs without the team's tag have no issue and are skipped.
+  - bugs without the team's tag have no issue and are skipped;
+  - a metabug **without** the team's tag still counts: when its Depends On changes, JBI finds the
+    teams through the tags of the bugs it lists, gives it an Epic in each of their projects, and
+    applies the same rule.
+
+  `default_parent_epic` (P3-2, set in the project file): a new issue that no metabug claims goes
+  under this Epic, e.g. the team's triage epic. It must be an issue key in the team's project, and
+  an open Epic when the issue is created; otherwise the issue is left unparented with a warning.
+  It is provisional: a metabug relationship added later moves the issue to the metabug's Epic.
+  A parent a person chose is never replaced.
 
   A metabug already mirrored as a non-Epic issue cannot hold children and is linked instead.
   Private or security-restricted metabugs are never mirrored.
   `bin/ensure_metabug_epics.py --tag <tag>` backfills Epics for existing metabugs (dry run unless
-  `--apply`).
+  `--apply`). Each metabug goes through the normal sync, so its Epic gets labels, mapped status and
+  links straight away; `--resync` also re-syncs Epics that already exist.
 - `mirror_release_flags` and `mirror_target_milestone` steps: mirror `cf_status_firefoxNN` flags
   and Target Milestone onto the issue as labels, e.g. `bz-status-157-fixed` and
   `bz-milestone-157-branch`. JBI owns the `bz-status-` and `bz-milestone-` label prefixes and removes
@@ -230,7 +240,7 @@ with that `jira_project_key` in every environment. Values there win over the act
 - `maybe_update_issue_status_on_patch`: when a Phabricator patch is attached, moves the issue to `phabricator_review_status`. Does nothing if that is unset.
 - `maybe_seed_epic_parent`: see "Metabugs and release data" above.
 - `mirror_release_flags`, `mirror_target_milestone`: see "Metabugs and release data" above.
-- `sync_phabricator_review_state`: when a reviewer sets `review-` on a patch, moves the issue to `phabricator_changes_requested_status`. Does nothing if that is unset.
+- `sync_phabricator_review_state`: when a reviewer sets `review-` on a patch, moves the issue to `phabricator_changes_requested_status`. Does nothing if that is unset, if the patch is obsolete, or while another live patch on the bug is still awaiting review (review state is per bug).
 - `sync_dependencies`:
   Creates and removes Jira "Blocks" issue links based on Bugzilla's `depends_on` and `blocks` fields. For `depends_on`: if bug A depends on bug B and bug B has a linked Jira issue, a link is created where B's issue blocks A's issue. For `blocks`: if bug A blocks bug B and bug B has a linked Jira issue, a link is created where A's issue blocks B's issue. Supports cross-project linking when related bugs have multiple Jira issues. Silently skips bugs that are private, missing, or have no Jira issues. On UPDATE operations, only processes fields that actually changed.
 - `sync_see_also`:

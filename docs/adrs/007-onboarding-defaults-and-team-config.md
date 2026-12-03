@@ -54,6 +54,12 @@ created metabug Epics lazily. Running it on stage showed three problems:
    issue is never linked to its own parent. This relaxes §10.1's "seed once,
    at creation" to "fill an empty parent, never replace one", which keeps R-07:
    a parent, once set by JBI or a person, is Jira's.
+6. **A default parent per project (P3-2, option A).** `default_parent_epic`
+   places a new issue no metabug claims, so nothing is lost in an unparented
+   backlog. It is the one *provisional* parent: a metabug relationship added
+   later replaces it, because it only meant "unclaimed". An untagged metabug
+   is attached to its children's teams through their tags, rather than
+   dropped.
 
 ## Consequences
 

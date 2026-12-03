@@ -39,6 +39,7 @@ already.
 | Never copied | Nothing reaches a private or security-restricted bug. Nothing comes from a restricted Jira comment or an issue with a security level. Planning fields (sprint, points, epic/parent, rank, fix version, labels, components) are never written to Bugzilla. |
 | Patch review | Patch posted or `review?` → **In Review**. `review-` → **In Progress**. `review+` → no move. |
 | Pause | The Jira label **`jbi-sync-stop`** pauses both directions for that issue. Remove it to resume. |
+| New bugs | A new issue that no metabug claims goes under the team's `default_parent_epic` (e.g. a triage epic), if the project file sets one; otherwise it stays unparented. |
 | Metabugs | A bug with `meta` in its Keywords and the team's tag becomes an **Epic**. A bug related to it (its Blocks, or the metabug's Depends On) becomes a child of that Epic if it has no parent yet, and keeps an existing parent otherwise, with a "blocks" link instead. Nested metabugs show up as "blocks" links between Epics. |
 | Release data | `status-firefoxNN` flags and Target Milestone appear as labels, e.g. `bz-status-157-fixed` and `bz-milestone-157-branch`. |
 
@@ -62,7 +63,8 @@ in the main config, because they decide whether JBI touches a team's data at
 all.
 
 Existing metabugs get Epics as they change. To create them all now (it does
-a dry run unless you pass `--apply`):
+a dry run unless you pass `--apply`; add `--resync` to also refresh Epics that
+already exist):
 
 ```sh
 PYTHONPATH=. uv run python bin/ensure_metabug_epics.py --tag myteam

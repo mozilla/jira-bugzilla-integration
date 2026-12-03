@@ -291,6 +291,40 @@ def maybe_update_issue_status_on_patch(
     return (StepStatus.SUCCESS, context)
 
 
+def _another_patch_awaits_review(
+    context: ActionContext, attachment_id: int, bugzilla_service: BugzillaService
+) -> bool:
+    """Whether a live Phabricator patch other than this one has `review?`.
+
+    Read from Bugzilla, since a webhook carries only the attachment it is
+    about. If the lookup fails, fall back to judging this patch alone, as
+    before, rather than block the move.
+    """
+    try:
+        attachments = bugzilla_service.client.get_attachments(context.bug.id)
+    except Exception:  # noqa: BLE001 -- a lookup failure must not fail the step
+        logger.warning(
+            "Could not read the attachments of Bug %s; judging this patch alone",
+            context.bug.id,
+            exc_info=True,
+            extra=context.model_dump(),
+        )
+        return False
+    for other in attachments:
+        if other.get("id") == attachment_id or other.get("is_obsolete"):
+            continue
+        if "phabricator-request" not in (other.get("content_type") or ""):
+            continue
+        for flag in other.get("flags") or []:
+            # The REST API calls it `status`; webhook payloads call it `value`.
+            if (
+                flag.get("name") == "review"
+                and (flag.get("status") or flag.get("value")) == "?"
+            ):
+                return True
+    return False
+
+
 def _review_flag_value(attachment: WebhookAttachment) -> Optional[str]:
     """Return the value of the attachment's `review` flag, if any."""
     for flag in attachment.flags or []:
@@ -304,6 +338,7 @@ def sync_phabricator_review_state(
     *,
     parameters: ActionParams,
     jira_service: JiraService,
+    bugzilla_service: Optional[BugzillaService] = None,
 ) -> StepResult:
     """Move the issue out of review when a reviewer requests changes (R-03).
 
@@ -328,6 +363,22 @@ def sync_phabricator_review_state(
     if _review_flag_value(attachment) != "-":
         return (StepStatus.NOOP, context)
 
+    if attachment.is_obsolete:
+        # A verdict on an abandoned patch says nothing about the work now.
+        return (StepStatus.NOOP, context)
+
+    if bugzilla_service is not None and _another_patch_awaits_review(
+        context, attachment.id, bugzilla_service
+    ):
+        # Review state is per bug: while any live patch still waits on a
+        # reviewer, review is what the work is blocked on.
+        logger.info(
+            "Bug %s has another patch awaiting review; leaving the issue in review",
+            context.bug.id,
+            extra=context.update(operation=Operation.IGNORE).model_dump(),
+        )
+        return (StepStatus.NOOP, context)
+
     issue_key = context.jira.issue
     assert issue_key  # Attachment events only run on linked bugs.
 
@@ -343,6 +394,65 @@ def sync_phabricator_review_state(
     resp = jira_service.update_issue_status(context, target_status)
     context = context.append_responses(resp)
     return (StepStatus.SUCCESS, context)
+
+
+def _placed_parent(
+    context: ActionContext,
+    issue_key: str,
+    parameters: ActionParams,
+    jira_service: JiraService,
+) -> Optional[str]:
+    """The issue's parent, if it is one JBI must leave alone.
+
+    A parent is Jira's once set (R-07) -- except the team's
+    `default_parent_epic`, which only means "no metabug claimed this yet" and
+    so gives way to a metabug relationship added later.
+    """
+    parent = jira_service.get_issue_parent(context, issue_key)
+    default = parameters.default_parent_epic
+    if parent and default and parent.upper() == default.upper():
+        return None
+    return parent
+
+
+def _maybe_default_parent(
+    context: ActionContext,
+    issue_key: str,
+    parameters: ActionParams,
+    jira_service: JiraService,
+) -> StepResult:
+    """P3-2: put a new issue no metabug claimed under the team's default Epic.
+
+    Only an open Epic qualifies. A closed or missing one -- typically last
+    quarter's -- leaves the issue unparented with a warning, rather than
+    guessing another.
+    """
+    epic = parameters.default_parent_epic
+    if not epic or context.operation != Operation.CREATE:
+        return (StepStatus.NOOP, context)
+
+    issue = jira_service.get_issue(context, epic)
+    fields = (issue or {}).get("fields") or {}
+    issue_type = (fields.get("issuetype") or {}).get("name")
+    category = ((fields.get("status") or {}).get("statusCategory") or {}).get("key")
+    if issue_type != "Epic" or category == "done":
+        logger.warning(
+            "default_parent_epic %s is %s; leaving %s unparented",
+            epic,
+            "closed" if category == "done" else f"not an open Epic ({issue_type})",
+            issue_key,
+            extra=context.model_dump(),
+        )
+        return (StepStatus.INCOMPLETE, context)
+
+    resp = jira_service.set_issue_parent(context, issue_key, epic)
+    logger.info(
+        "Parented %s under the default Epic %s (no metabug claims it)",
+        issue_key,
+        epic,
+        extra=context.model_dump(),
+    )
+    return (StepStatus.SUCCESS, context.append_responses(resp))
 
 
 # The Bugzilla fields that carry metabug membership. "Depends On" on a
@@ -394,7 +504,7 @@ def maybe_seed_epic_parent(
 
     metabugs = resolve_metabugs(context.bug, parameters, bugzilla_service)
     if not metabugs:
-        return (StepStatus.NOOP, context)
+        return _maybe_default_parent(context, issue_key, parameters, jira_service)
 
     # A metabug already mirrored as a non-Epic (the rollout case) keeps its
     # issue and is linked rather than parented.
@@ -403,8 +513,8 @@ def maybe_seed_epic_parent(
         for metabug in metabugs
     ]
 
-    if context.operation != Operation.CREATE and jira_service.get_issue_parent(
-        context, issue_key
+    if context.operation != Operation.CREATE and _placed_parent(
+        context, issue_key, parameters, jira_service
     ):
         # Already placed, by JBI earlier or by a person: Jira owns it now.
         return (StepStatus.SUCCESS, context)
@@ -427,11 +537,14 @@ def maybe_seed_epic_parent(
         return (StepStatus.SUCCESS, context)
 
     logger.info(
-        "No metabug of Bug %s has an Epic mirror; leaving the issue unparented",
+        "No metabug of Bug %s has an Epic mirror",
         context.bug.id,
         extra=context.model_dump(),
     )
-    return (StepStatus.INCOMPLETE, context)
+    status, context = _maybe_default_parent(
+        context, issue_key, parameters, jira_service
+    )
+    return (StepStatus.INCOMPLETE if status == StepStatus.NOOP else status, context)
 
 
 def _seed_from_metabug(
@@ -466,7 +579,7 @@ def _seed_from_metabug(
         child_key = child.extract_from_see_also(project_key=project)
         if not isinstance(child_key, str):
             continue
-        if jira_service.get_issue_parent(context, child_key):
+        if _placed_parent(context, child_key, parameters, jira_service):
             continue
         resp = jira_service.set_issue_parent(context, child_key, issue_key)
         context = context.append_responses(resp)

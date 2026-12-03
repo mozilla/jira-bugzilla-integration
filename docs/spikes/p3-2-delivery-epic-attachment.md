@@ -1,6 +1,7 @@
 # Spike P3-2: putting newly filed bugs into a delivery epic
 
-- Status: Findings, no code. A decision is needed before any implementation.
+- Status: **Option A implemented** (`default_parent_epic` in the team's project
+  file). B and C remain available if a team needs more than a triage epic.
 - Date: 2026-11-20
 - Plan: `docs/bmo-jira-bidirectional-integration-plan.md` §10 (P3-2), PRD §4.2
 
