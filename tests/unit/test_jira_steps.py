@@ -188,13 +188,16 @@ def test_resolution_is_left_alone_when_it_cannot_be_determined(
     capturelogs,
 ):
     """Never guess a resolution: a wrong DUPLICATE or WONTFIX is a false claim
-    about the bug that misleads every later reader."""
+    about the bug that misleads every later reader. Onboarded teams default to
+    FIXED for an unmapped close; `default_reverse_resolution: null` keeps this
+    leave-it-to-a-person behavior."""
     import logging
 
     context = make_context(
         action_factory,
         bug_factory,
         jira_webhook_request_factory,
+        action_kwargs={"parameters__default_reverse_resolution": None},
         bug_kwargs={"status": "ASSIGNED", "resolution": ""},
         issue__fields__status__statusCategory__key="done",
         issue__fields__resolution=None,

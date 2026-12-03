@@ -46,6 +46,57 @@ BIDIRECTIONAL_ATTACHMENT_STEPS = [
     "sync_phabricator_review_state",
 ]
 
+# Default mappings for onboarded actions that do not define their own: the
+# `basic-status-map` / `basic-resolution-map` already used by most production
+# actions. Without them an onboarded team could be missing a direction -- no
+# `resolution_map` meant a Jira close could never close the bug (BMO requires
+# a resolution), and an empty `status_map` meant no status sync to Jira. An
+# action's own map, or its project file's, always wins; maps are replaced,
+# never merged. A status the team's workflow lacks is skipped with a warning.
+DEFAULT_STATUS_MAP: dict[str, str] = {
+    "UNCONFIRMED": "Backlog",
+    "NEW": "Backlog",
+    "ASSIGNED": "In Progress",
+    "REOPENED": "In Progress",
+    "RESOLVED": "Done",
+    "VERIFIED": "Done",
+    "FIXED": "Done",
+    "INVALID": "Done",
+    "WONTFIX": "Done",
+    "INACTIVE": "Done",
+    "DUPLICATE": "Done",
+    "WORKSFORME": "Done",
+    "INCOMPLETE": "Done",
+    "MOVED": "Done",
+}
+DEFAULT_RESOLUTION_MAP: dict[str, str] = {
+    "FIXED": "Done",
+    "INVALID": "Invalid",
+    "WONTFIX": "Won't Do",
+    "INACTIVE": "Inactive",
+    "DUPLICATE": "Duplicate",
+    "WORKSFORME": "Cannot Reproduce",
+    "INCOMPLETE": "Incomplete",
+    "MOVED": "Moved",
+}
+ONBOARDED_DEFAULT_MAPS = {
+    "status_map": DEFAULT_STATUS_MAP,
+    "resolution_map": DEFAULT_RESOLUTION_MAP,
+}
+# A Jira resolution the map does not cover (eg. "Completed") still closes the
+# bug, as FIXED -- the plan's proposed default (section 4.1). `null` opts out,
+# leaving such a close for a person, as the reconciliation report flags.
+DEFAULT_REVERSE_RESOLUTION = "FIXED"
+
+# The core field steps every onboarded team gets in `new` and `existing`, so
+# status, priority and assignee always sync from BMO to Jira -- including for
+# an action on the default step list, which has none of them.
+ONBOARDED_FIELD_STEPS = [
+    "maybe_update_issue_status",
+    "maybe_update_issue_priority",
+    "maybe_assign_jira_user",
+]
+
 # Steps each Phase 2 feature needs, appended to an onboarded action's `new`
 # and `existing` lists when the feature is on and the step is not already
 # listed. Appended at the end because each needs the linked issue, which
@@ -121,6 +172,23 @@ class JiraComponents(BaseModel, frozen=True):
     use_bug_component_with_product_prefix: bool = False
     create_components: bool = False
     set_custom_components: list[str] = []
+
+
+def _with_field_steps(steps: list[str]) -> list[str]:
+    """Add the onboarded field steps a list lacks, keeping the ordering rule
+    that `maybe_update_issue_resolution` comes after `maybe_update_issue_status`."""
+    steps = list(steps)
+    for step in ONBOARDED_FIELD_STEPS:
+        if step in steps:
+            continue
+        if (
+            step == "maybe_update_issue_status"
+            and "maybe_update_issue_resolution" in steps
+        ):
+            steps.insert(steps.index("maybe_update_issue_resolution"), step)
+        else:
+            steps.append(step)
+    return steps
 
 
 def _seed_before_links(steps: list[str]) -> list[str]:
@@ -290,6 +358,10 @@ class ActionParams(BaseModel, frozen=True):
         data = dict(data)
         for key, value in BIDIRECTIONAL_DEFAULTS.items():
             data.setdefault(key, value)
+        for key, value in ONBOARDED_DEFAULT_MAPS.items():
+            if not data.get(key):  # unset or empty: an empty map maps nothing
+                data[key] = dict(value)
+        data.setdefault("default_reverse_resolution", DEFAULT_REVERSE_RESOLUTION)
 
         raw_steps = data.get("steps")
         if raw_steps is None:
@@ -307,6 +379,10 @@ class ActionParams(BaseModel, frozen=True):
                 *defaults.attachment,
                 *BIDIRECTIONAL_ATTACHMENT_STEPS,
             ]
+
+        for group in ("new", "existing"):
+            current = list(steps.get(group, getattr(defaults, group)))
+            steps[group] = _with_field_steps(current)
 
         for flag, groups in PHASE2_STEPS.items():
             if not data.get(flag):

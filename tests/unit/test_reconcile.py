@@ -31,6 +31,7 @@ def action(action_factory):
         parameters__jira_inbound_enabled=True,
         parameters__status_map={"ASSIGNED": "In Progress", "FIXED": "Done"},
         parameters__resolution_map={"FIXED": "Done", "WONTFIX": "Won't Do"},
+        parameters__default_reverse_resolution=None,
         parameters__steps=SYNC_ALL,
     )
 
@@ -147,9 +148,10 @@ def test_a_default_reverse_resolution_means_nothing_to_report(
 def test_fields_the_team_does_not_sync_are_not_drift(action_factory, bug_factory):
     """Found on the first sandbox run: a team without
     `maybe_update_issue_priority` has no Jira priorities, by its own config."""
+    # Not onboarded: onboarded teams always get the status, priority and
+    # assignee steps, so this case only arises for a forward-only action.
     action = action_factory(
         parameters__jira_project_key="JBI",
-        parameters__jira_inbound_enabled=True,
         parameters__status_map={"ASSIGNED": "In Progress"},
         parameters__steps={"existing": ["update_issue_summary"]},
     )

@@ -146,6 +146,10 @@ An action with `jira_inbound_enabled: true` gets these settings without having t
 | `phabricator_review_status` | `In Review` | A Phabricator patch attached to the bug moves the Jira issue to this status. |
 | `phabricator_changes_requested_status` | `In Progress` | A reviewer setting `review-` moves the issue to this status. |
 | `sync_stop_label` | `jbi-sync-stop` | This label on the Jira issue pauses sync in both directions; removing it resumes. |
+| `status_map` | prod's `basic-status-map` (NEW → Backlog, ASSIGNED → In Progress, resolved → Done) | Used when the action defines none (or an empty one). A status the workflow lacks is skipped with a warning. |
+| `resolution_map` | prod's `basic-resolution-map` (FIXED → Done, WONTFIX → Won't Do, DUPLICATE → Duplicate, …) | Used when the action defines none. It also drives Jira → BMO resolutions, so every onboarded team can close bugs from Jira. |
+| `default_reverse_resolution` | `FIXED` | A Jira close whose resolution isn't in the map still resolves the bug, as FIXED. `null` leaves such closes for a person. |
+| steps | adds `maybe_update_issue_status`, `maybe_update_issue_priority`, `maybe_assign_jira_user` to `new` and `existing` | So status, priority and assignee always sync to Jira, even for an action on the default step list. |
 | `reverse_comment_sync_enabled` | `true` | Jira comments are copied to the bug as "from Jira, by \<name\>: …". Never onto a private or security-restricted bug, and never a Jira comment with restricted visibility or on an issue with a security level. |
 | `metabug_epics_enabled` | `true` | Metabugs become Epics and new issues are parented under them (see below). Adds `sync_dependencies` and `maybe_seed_epic_parent`. |
 | `release_data_enabled` | `true` | Release flags and Target Milestone are mirrored as labels (see below). Adds `mirror_release_flags` and `mirror_target_milestone`. |
