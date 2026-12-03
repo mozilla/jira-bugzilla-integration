@@ -238,6 +238,12 @@ class ActionParams(BaseModel, frozen=True):
     metabug_epics_enabled: bool = False
     release_data_enabled: bool = False
 
+    # P3-2: the Epic a new issue goes under when no metabug claims it (eg. a
+    # team's triage epic). Provisional: a metabug relationship added later
+    # replaces it, while a parent a person chose is never replaced. Needs
+    # `metabug_epics_enabled`. Unset means new issues stay unparented.
+    default_parent_epic: Optional[str] = None
+
     # R-02 / R-03: Jira statuses used by the Phabricator review steps. `None`
     # (the default) means the corresponding step does nothing, so adding the
     # steps to an action's config without setting these is inert. Onboarded
@@ -250,10 +256,10 @@ class ActionParams(BaseModel, frozen=True):
     # that may quote an embargoed issue, and publishing it onto a
     # world-readable bug cannot be undone. Off for actions that are not
     # onboarded; on by default for onboarded ones (BIDIRECTIONAL_DEFAULTS).
-    # That is safe because every onboarded project is served by the one
-    # central Automation rule, which sends `comment.visibility` and
-    # `fields.security`, and the guard fails closed -- blocks the copy --
-    # when they are missing (R-12).
+    # That is safe because every onboarded project's events come from the
+    # Jira webhook, whose standard payload carries `comment.visibility` and
+    # `fields.security` whenever they are set, and the guard fails closed --
+    # blocks the copy -- on a restricted comment or issue (R-12).
     reverse_comment_sync_enabled: bool = False
 
     # Enables the Jira -> BMO inbound path (the `/jira_webhook` spine and its
@@ -312,6 +318,21 @@ class ActionParams(BaseModel, frozen=True):
 
         data["steps"] = steps
         return data
+
+    @model_validator(mode="after")
+    def validate_default_parent_epic(self):
+        """Jira parents within a project, so the default Epic must be one of
+        the action's own issues -- a typo'd key would otherwise fail on every
+        new issue instead of once, in CI."""
+        key = self.default_parent_epic
+        if key is not None:
+            prefix = f"{self.jira_project_key.upper()}-"
+            if not (key.upper().startswith(prefix) and key[len(prefix) :].isdigit()):
+                raise ValueError(
+                    f"default_parent_epic {key!r} must be an issue key in "
+                    f"{self.jira_project_key}, like {prefix}123"
+                )
+        return self
 
     @field_validator("resolution_map")
     @classmethod
@@ -527,6 +548,7 @@ PROJECT_CONFIG_FIELDS = (
     "reverse_comment_sync_enabled",
     "metabug_epics_enabled",
     "release_data_enabled",
+    "default_parent_epic",
     "jira_priority_field",
     "jira_resolution_field",
     "jira_severity_field",
@@ -564,6 +586,7 @@ class ProjectConfig(BaseModel):
     reverse_comment_sync_enabled: Optional[Literal[False]] = None
     metabug_epics_enabled: Optional[bool] = None
     release_data_enabled: Optional[bool] = None
+    default_parent_epic: Optional[str] = None
     jira_priority_field: Optional[str] = None
     jira_resolution_field: Optional[str] = None
     jira_severity_field: Optional[str] = None

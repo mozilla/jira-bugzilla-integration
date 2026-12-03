@@ -154,6 +154,21 @@ class BugzillaClient:
         return bug
 
     @instrumented_method
+    def get_attachments(self, bugid) -> list[dict]:
+        """Return the bug's attachments: id, content type, obsolete flag, flags.
+
+        Attachment *data* is never requested -- only what deciding a review
+        state needs.
+        """
+        # https://bugzilla.readthedocs.io/en/latest/api/core/v1/attachment.html#get-attachment
+        url = (
+            f"{self.base_url}/rest/bug/{bugid}/attachment"
+            "?include_fields=id,content_type,is_obsolete,flags"
+        )
+        info = self._call("GET", url)
+        return list((info.get("bugs") or {}).get(str(bugid)) or [])
+
+    @instrumented_method
     def get_comments(self, bugid) -> list[Comment]:
         """Retrieve the list of comments of the specified bug id."""
         # https://bugzilla.readthedocs.io/en/latest/api/core/v1/comment.html#rest-comments
