@@ -33,10 +33,11 @@ export JBI_E2E_JIRA_PROJECT=AIPLAT
 export JBI_E2E_BUGZILLA_PRODUCT=Testing
 export JBI_E2E_BUGZILLA_COMPONENT=General
 # Project-specific names, if they differ from the defaults:
-export JBI_E2E_REVIEW_STATUS="ENG REVIEW"   # default: In Review
-export JBI_E2E_CHANGES_STATUS="In Progress" # default: In Progress
+export JBI_E2E_REVIEW_STATUS="ENG REVIEW"       # default: In Review
+export JBI_E2E_CHANGES_STATUS="In Eng Progress" # default: In Progress
 export JBI_E2E_DONE_STATUS=Closed           # a done-category status
 export JBI_E2E_MILESTONE=Future             # an active milestone in the product
+# (Values above are AIPLAT's workflow in the sandbox as of 2026-12-04.)
 make smoke
 ```
 

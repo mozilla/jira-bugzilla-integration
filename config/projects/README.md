@@ -52,7 +52,8 @@ Other keys you can set: `default_parent_epic`, `priority_map`, `severity_map`, `
 Notes:
 
 - A map **replaces** the action's map completely; it is not merged entry by
-  entry. List every value you need.
+  entry. List every value you need. A team with no map of its own gets the
+  standard ones (see `docs/actions.md`), so a file is only needed to differ.
 - Unknown keys are rejected, so a typo fails CI instead of being ignored.
 - Onboarding (`jira_inbound_enabled`) and steps are not set here; they stay
   in the main config. Comment copying can only be switched **off** here.

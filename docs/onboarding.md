@@ -35,6 +35,7 @@ already.
 
 | Area | Behavior |
 |---|---|
+| Mappings | A team that defines none gets the standard status and resolution maps used across production, and status, priority and assignee sync from Bugzilla to Jira. A close in Jira always resolves the bug: mapped resolutions map, anything else becomes FIXED. |
 | Jira → Bugzilla | Status (by Jira status category), resolution, priority, assignee and summary are written back. Comments are copied as "from Jira, by \<name\>: …". **Bugzilla wins** a conflict on these fields. |
 | Never copied | Nothing reaches a private or security-restricted bug. Nothing comes from a restricted Jira comment or an issue with a security level. Planning fields (sprint, points, epic/parent, rank, fix version, labels, components) are never written to Bugzilla. |
 | Patch review | Patch posted or `review?` → **In Review**. `review-` → **In Progress**. `review+` → no move. |

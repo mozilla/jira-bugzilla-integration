@@ -110,7 +110,8 @@ def test_real_configs(config_file):
     for action in actions:
         params = action.parameters
         if params.jira_inbound_enabled:
-            assert params.phabricator_review_status == "In Review"
+            # "In Review" unless the team names its own (AIPLAT: ENG REVIEW).
+            assert params.phabricator_review_status
             assert params.sync_stop_label == "jbi-sync-stop"
             assert params.reverse_comment_sync_enabled is True
             for step in BIDIRECTIONAL_ATTACHMENT_STEPS:
@@ -129,6 +130,11 @@ def test_real_configs(config_file):
 
 # --- Phase 2 on by default ------------------------------------------------
 
+FIELD_STEPS = [
+    "maybe_update_issue_status",
+    "maybe_update_issue_priority",
+    "maybe_assign_jira_user",
+]
 PHASE2_NEW = [
     "maybe_seed_epic_parent",
     "sync_dependencies",
@@ -148,8 +154,12 @@ def test_phase2_is_on_for_onboarded_actions():
 
     assert params.metabug_epics_enabled is True
     assert params.release_data_enabled is True
-    assert params.steps.new == [*ActionSteps().new, *PHASE2_NEW]
-    assert params.steps.existing == [*ActionSteps().existing, *PHASE2_EXISTING]
+    assert params.steps.new == [*ActionSteps().new, *FIELD_STEPS, *PHASE2_NEW]
+    assert params.steps.existing == [
+        *ActionSteps().existing,
+        *FIELD_STEPS,
+        *PHASE2_EXISTING,
+    ]
 
 
 def test_phase2_is_off_for_actions_not_onboarded():
@@ -176,10 +186,15 @@ def test_phase2_steps_are_appended_to_custom_lists_once():
         "add_link_to_jira",
         "maybe_seed_epic_parent",
         "sync_dependencies",
+        *FIELD_STEPS,
         "mirror_release_flags",
         "mirror_target_milestone",
     ]
-    assert params.steps.existing == ["update_issue_summary", *PHASE2_EXISTING]
+    assert params.steps.existing == [
+        "update_issue_summary",
+        *FIELD_STEPS,
+        *PHASE2_EXISTING,
+    ]
 
 
 @pytest.mark.parametrize("flag", sorted(PHASE2_STEPS))
@@ -351,3 +366,107 @@ def test_new_bug_under_a_metabug_gets_epic_parent_and_release_labels(
     ]
     assert "bz-status-157-affected" in added
     assert "bz-milestone-157-branch" in added
+
+
+# --- Default mappings and field steps for every onboarded team ---------------
+
+
+def test_an_onboarded_team_without_maps_gets_the_default_mappings():
+    """Stage: FXVPN2 had no resolution_map, so a Jira close could never
+    close its bugs; AIASST had no status_map."""
+    from jbi.models import DEFAULT_RESOLUTION_MAP, DEFAULT_STATUS_MAP
+
+    params = _params(jira_inbound_enabled=True)
+
+    assert params.status_map == DEFAULT_STATUS_MAP
+    assert params.resolution_map == DEFAULT_RESOLUTION_MAP
+    assert params.default_reverse_resolution == "FIXED"
+
+
+def test_a_teams_own_maps_still_win():
+    params = _params(
+        jira_inbound_enabled=True,
+        status_map={"ASSIGNED": "Doing"},
+        resolution_map={"FIXED": "Completed"},
+        default_reverse_resolution=None,
+    )
+
+    assert params.status_map == {"ASSIGNED": "Doing"}
+    assert params.resolution_map == {"FIXED": "Completed"}
+    assert params.default_reverse_resolution is None
+
+
+def test_an_empty_map_counts_as_unset():
+    from jbi.models import DEFAULT_STATUS_MAP
+
+    params = _params(jira_inbound_enabled=True, status_map={})
+
+    assert params.status_map == DEFAULT_STATUS_MAP
+
+
+def test_actions_not_onboarded_keep_empty_maps():
+    params = _params()
+
+    assert params.status_map == {}
+    assert params.resolution_map == {}
+    assert params.default_reverse_resolution is None
+    assert "maybe_update_issue_status" not in params.steps.existing
+
+
+def test_status_step_is_placed_before_an_existing_resolution_step():
+    """ActionSteps requires resolution after status."""
+    params = _params(
+        jira_inbound_enabled=True,
+        steps={"existing": ["update_issue_summary", "maybe_update_issue_resolution"]},
+    )
+
+    existing = params.steps.existing
+    assert existing.index("maybe_update_issue_status") < existing.index(
+        "maybe_update_issue_resolution"
+    )
+
+
+@pytest.mark.parametrize("config_file", ["config/config.nonprod.yaml"])
+def test_every_stage_team_syncs_status_priority_assignee_and_can_close(config_file):
+    """AIASST and FXVPN2 were the gaps; every onboarded stage team now has
+    the field steps and a way to turn a Jira close into a bug resolution."""
+    from jbi import configuration
+
+    for action in configuration.get_actions_from_file(jbi_config_file=config_file):
+        params = action.parameters
+        if not params.jira_inbound_enabled:
+            continue
+        for step in FIELD_STEPS:
+            assert step in params.steps.new and step in params.steps.existing, (
+                action.whiteboard_tag,
+                step,
+            )
+        assert params.status_map, action.whiteboard_tag
+        assert params.resolution_map or params.default_reverse_resolution, (
+            action.whiteboard_tag
+        )
+
+
+def test_only_aiplatform_is_onboarded_on_stage():
+    """Two-way sync is on for exactly one team: [aiplatform] -> AIPLAT. Turning
+    another team on must be a deliberate change to this test."""
+    from jbi import configuration
+
+    onboarded = [
+        (action.whiteboard_tag, action.parameters.jira_project_key)
+        for action in configuration.get_actions_from_file(
+            jbi_config_file="config/config.nonprod.yaml"
+        )
+        if action.parameters.jira_inbound_enabled
+    ]
+
+    assert onboarded == [("aiplatform", "AIPLAT")]
+
+
+def test_nothing_is_onboarded_in_production():
+    from jbi import configuration
+
+    actions = configuration.get_actions_from_file(
+        jbi_config_file="config/config.prod.yaml"
+    )
+    assert not [a.whiteboard_tag for a in actions if a.parameters.jira_inbound_enabled]
