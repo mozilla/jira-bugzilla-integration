@@ -110,7 +110,8 @@ def test_real_configs(config_file):
     for action in actions:
         params = action.parameters
         if params.jira_inbound_enabled:
-            assert params.phabricator_review_status == "In Review"
+            # "In Review" unless the team names its own (AIPLAT: ENG REVIEW).
+            assert params.phabricator_review_status
             assert params.sync_stop_label == "jbi-sync-stop"
             assert params.reverse_comment_sync_enabled is True
             for step in BIDIRECTIONAL_ATTACHMENT_STEPS:
@@ -444,3 +445,28 @@ def test_every_stage_team_syncs_status_priority_assignee_and_can_close(config_fi
         assert params.resolution_map or params.default_reverse_resolution, (
             action.whiteboard_tag
         )
+
+
+def test_only_aiplatform_is_onboarded_on_stage():
+    """Two-way sync is on for exactly one team: [aiplatform] -> AIPLAT. Turning
+    another team on must be a deliberate change to this test."""
+    from jbi import configuration
+
+    onboarded = [
+        (action.whiteboard_tag, action.parameters.jira_project_key)
+        for action in configuration.get_actions_from_file(
+            jbi_config_file="config/config.nonprod.yaml"
+        )
+        if action.parameters.jira_inbound_enabled
+    ]
+
+    assert onboarded == [("aiplatform", "AIPLAT")]
+
+
+def test_nothing_is_onboarded_in_production():
+    from jbi import configuration
+
+    actions = configuration.get_actions_from_file(
+        jbi_config_file="config/config.prod.yaml"
+    )
+    assert not [a.whiteboard_tag for a in actions if a.parameters.jira_inbound_enabled]

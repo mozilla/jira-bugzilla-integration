@@ -182,8 +182,7 @@
   description: AIASST inbound test
   parameters:
     jira_project_key: AIASST
-    jira_inbound_enabled: true
-    reverse_comment_sync_enabled: true
+    jira_inbound_enabled: false
     resolution_map:
       FIXED: Completed
     default_reverse_resolution: FIXED
@@ -201,8 +200,7 @@
   bugzilla_user_id: tbd
   description: Firefox GenAI - Act
   parameters:
-    jira_inbound_enabled: true
-    reverse_comment_sync_enabled: true
+    jira_inbound_enabled: false
     jira_project_key: AIACT
     jira_components: *create-product-component
     steps: *genai-steps
@@ -215,7 +213,7 @@
   description: Firefox GenAI - Augment
   parameters:
     jira_project_key: AIAUG
-    jira_inbound_enabled: true
+    jira_inbound_enabled: false
     jira_components: *create-product-component
     steps: *genai-steps
     status_map: *status-closed-map
@@ -226,10 +224,38 @@
   description: Firefox GenAI - Discover
   parameters:
     jira_project_key: AIDISC
-    jira_inbound_enabled: true
+    jira_inbound_enabled: false
     jira_components: *create-product-component
     steps: *genai-steps
     status_map: *status-closed-map
+    resolution_map: *basic-resolution-map
+
+- whiteboard_tag: aiplatform
+  bugzilla_user_id: tbd
+  description: Firefox GenAI - Platform (the only team with two-way sync on)
+  parameters:
+    jira_project_key: AIPLAT
+    jira_inbound_enabled: true
+    # AIPLAT's own workflow (Backlog / To Do This Sprint / In Eng Progress /
+    # ENG REVIEW / Closed ...) does not use the shared GenAI names, so it
+    # carries its own status names. Set here rather than in
+    # config/projects/AIPLAT.yaml, which would also apply to the production
+    # action, where two-way sync is not on.
+    phabricator_review_status: ENG REVIEW
+    phabricator_changes_requested_status: In Eng Progress
+    jira_components: *create-product-component
+    steps: *genai-steps
+    status_map:
+      ASSIGNED: In Eng Progress
+      REOPENED: In Eng Progress
+      FIXED: Closed
+      WONTFIX: Closed
+      DUPLICATE: Closed
+      INVALID: Closed
+      INCOMPLETE: Closed
+      WORKSFORME: Closed
+      INACTIVE: Closed
+      MOVED: Closed
     resolution_map: *basic-resolution-map
 
 - whiteboard_tag: fx-vpn
@@ -237,7 +263,7 @@
   description: VPN Integration in Firefox
   parameters:
     jira_project_key: FXVPN2
-    jira_inbound_enabled: true
+    jira_inbound_enabled: false
     steps:
       new:
         - create_issue
@@ -279,7 +305,7 @@
   description: Mozilla VPN
   parameters:
     jira_project_key: VPN
-    jira_inbound_enabled: true
+    jira_inbound_enabled: false
     steps:
       new:
         - create_issue
