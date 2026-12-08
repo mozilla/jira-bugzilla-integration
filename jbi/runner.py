@@ -323,6 +323,11 @@ def execute_action(
         try:
             relevant_actions = lookup_actions(bug, actions)
         except ActionNotFoundError as err:
+            # An untagged metabug belongs to no team itself, but the bugs it
+            # depends on do. Its Depends On is the same relationship as their
+            # Blocks, so it is applied for their teams instead of dropped.
+            if adopted := adopt_for_untagged_metabug(bug, event, actions):
+                return adopted
             raise IgnoreInvalidRequestError(
                 f"no bug whiteboard matching action tags: {err}"
             ) from err
@@ -369,6 +374,91 @@ def execute_action(
         )
         statsd.incr("jbi.bugzilla.ignored.count")
         raise
+
+
+def adopt_for_untagged_metabug(
+    bug: bugzilla_models.Bug,
+    event: bugzilla_models.WebhookEvent,
+    actions: Actions,
+) -> Optional[dict]:
+    """Apply an untagged metabug's Depends On for the teams of its children.
+
+    For each onboarded team (with metabug Epics on) that tags one of the bugs
+    this metabug depends on, the metabug gets its Epic in that team's project
+    and the usual rule follows: a child with no parent becomes a child of the
+    Epic, one with a parent gets a "blocks" link. Returns `None` -- so the
+    caller ignores the event as before -- when the bug is not a metabug,
+    Depends On did not change, or no child belongs to an onboarded team.
+    """
+    from jbi.hierarchy import ensure_mirror_epic, is_metabug
+
+    if not is_metabug(bug):
+        return None
+    if event.changes and "depends_on" not in event.changed_fields():
+        return None
+
+    bugzilla_service = get_bugzilla_service()
+    try:
+        bug = bugzilla_service.refresh_bug_data(bug)
+    except BugNotAccessibleError:
+        return None
+    if bug_restriction_reason(bug) or not bug.depends_on:
+        return None
+
+    teams: dict[str, Action] = {}
+    for child in bugzilla_service.get_bugs_by_ids(sorted(bug.depends_on)).values():
+        if bug_restriction_reason(child):
+            continue
+        try:
+            child_actions = lookup_actions(child, actions)
+        except ActionNotFoundError:
+            continue
+        for action in child_actions:
+            params = action.parameters
+            if (
+                action.enabled
+                and params.jira_inbound_enabled
+                and params.metabug_epics_enabled
+            ):
+                teams[action.whiteboard_tag] = action
+    if not teams:
+        return None
+
+    jira_service = jira.get_service()
+    details: dict = {}
+    for tag, action in sorted(teams.items()):
+        context = ActionContext(
+            action=action,
+            operation=Operation.CREATE,  # sync every relationship, not a delta
+            bug=bug,
+            event=event,
+            jira=JiraContext(project=action.jira_project_key),
+        )
+        epic_key = ensure_mirror_epic(context, bug, jira_service, bugzilla_service)
+        if not epic_key:
+            continue
+        context = context.update(jira=context.jira.update(issue=epic_key))
+        for step in (
+            steps_module.maybe_seed_epic_parent,
+            steps_module.sync_dependencies,
+        ):
+            context = context.update(current_step=step.__name__)
+            _, context = step(
+                context,
+                parameters=action.parameters,
+                jira_service=jira_service,
+                bugzilla_service=bugzilla_service,
+            )
+        logger.info(
+            "Applied untagged metabug %s for %r via its Depends On (Epic %s)",
+            bug.id,
+            tag,
+            epic_key,
+            extra=context.model_dump(),
+        )
+        details[tag] = {"epic": epic_key, "responses": context.responses_by_step}
+    statsd.incr("jbi.metabug.untagged_adopted.count")
+    return details or None
 
 
 @statsd.timer("jbi.action.execution.timer")

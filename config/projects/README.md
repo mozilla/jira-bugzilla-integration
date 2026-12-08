@@ -35,12 +35,16 @@ sync_stop_label: jbi-sync-stop
 # Copy Jira comments to Bugzilla (on by default); only `false` is allowed here
 # reverse_comment_sync_enabled: false
 
+# Where new issues go when no metabug claims them (e.g. your triage epic).
+# Must be an open Epic in this project; a metabug relationship added later wins.
+# default_parent_epic: AIACT-123
+
 # Phase 2 features, on by default for onboarded teams
 metabug_epics_enabled: false     # no Epics for metabugs, no parent seeding
 release_data_enabled: false      # no bz-status-/bz-milestone- labels
 ```
 
-Other keys you can set: `priority_map`, `severity_map`, `issue_type_map`,
+Other keys you can set: `default_parent_epic`, `priority_map`, `severity_map`, `issue_type_map`,
 `cf_fx_points_map`, `reverse_status_overrides`, `default_reverse_resolution`,
 `jira_priority_field`, `jira_resolution_field`, `jira_severity_field`,
 `jira_cf_fx_points_field`. See `docs/actions.md` for what each one does.

@@ -1065,6 +1065,8 @@
         - add_link_to_jira
         - maybe_assign_jira_user
         - maybe_update_issue_status
+        - sync_keywords_labels
+        - sync_whiteboard_labels
       existing:
         - update_issue_summary
         - maybe_assign_jira_user
@@ -1097,6 +1099,8 @@
         - add_link_to_jira
         - maybe_assign_jira_user
         - maybe_update_issue_status
+        - sync_keywords_labels
+        - sync_whiteboard_labels
       existing:
         - update_issue_summary
         - maybe_assign_jira_user
