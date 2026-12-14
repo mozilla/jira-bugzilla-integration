@@ -29,6 +29,9 @@ def test_filename_uses_env(mocker, settings):
     get_actions_from_file_spy.assert_called_with("config/config.local.yaml")
 
 
+PROD_ONBOARDED_TAGS = {"aiplatform"}
+
+
 @pytest.mark.parametrize(
     "config_file",
     [
@@ -50,4 +53,7 @@ def test_bidirectional_sync_scaffolding_defaults_in_real_configs(config_file):
         assert params.min_priority is None
         assert params.min_severity is None
         assert params.identity_map_enabled is False
-        assert params.jira_inbound_enabled is False
+        # Prod onboards one team at a time (ADR 007); every other action must
+        # stay off. Add a tag here only as part of that team's onboarding PR.
+        onboarded = PROD_ONBOARDED_TAGS if config_file.endswith("prod.yaml") else set()
+        assert params.jira_inbound_enabled is (action.whiteboard_tag in onboarded)

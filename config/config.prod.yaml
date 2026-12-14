@@ -802,6 +802,7 @@
     jira_components:
       use_bug_component: false
       use_bug_component_with_product_prefix: true
+      create_components: true
     steps:
       new:
         - create_issue
@@ -973,6 +974,7 @@
   description: Firefox GenAI - Platform
   parameters:
     jira_project_key: AIPLAT
+    jira_inbound_enabled: true
     jira_components: *create-product-component
     steps: *genai-steps
     status_map: *status-closed-map
