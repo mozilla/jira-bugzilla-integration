@@ -123,13 +123,39 @@ def _context(action: Action, metabug, operation, issue=None) -> ActionContext:
     )
 
 
+def _sync_request(metabug):
+    """A Bugzilla "create" event for the metabug, as its webhook would send.
+
+    Running it through the normal pipeline gives the Epic everything a
+    synced metabug has -- labels, mapped status, links, outer Epics -- not
+    just a title. On a metabug that is already mirrored, the same "create"
+    re-syncs every field, which is how `--resync` repairs bare Epics.
+    """
+    from jbi.bugzilla.models import WebhookEvent, WebhookRequest
+
+    return WebhookRequest(
+        webhook_id=0,
+        webhook_name="ensure_metabug_epics",
+        event=WebhookEvent(
+            action="create",
+            time=datetime.now(UTC),
+            target="bug",
+            routing_key="bug.create",
+        ),
+        bug=metabug,
+    )
+
+
 def run(
     action: Action,
     apply: bool,
     include_closed: bool,
     active_within_days: int | None,
+    resync: bool = False,
 ) -> int:
-    from jbi.hierarchy import ensure_mirror_epic
+    from jbi.errors import IgnoreInvalidRequestError
+    from jbi.models import Actions
+    from jbi.runner import execute_action
     from jbi.visibility import bug_restriction_reason
 
     if not action.parameters.metabug_epics_enabled:
@@ -170,7 +196,7 @@ def run(
             context = _context(action, metabug, Operation.HANDLE, existing)
             issue_type = jira_service.get_issue_type(context, existing)
             if issue_type == "Epic":
-                already_epic.append((metabug.id, existing))
+                already_epic.append((metabug, existing))
             else:
                 left_alone.append((metabug.id, existing, issue_type))
             continue
@@ -190,24 +216,44 @@ def run(
     if len(would_create) > 20:
         print(f"    ... and {len(would_create) - 20} more")
 
+    if resync:
+        print(f"Epics to re-sync (--resync)  : {len(already_epic)}")
+
     if not apply:
         print()
-        print("DRY RUN -- nothing was created. Re-run with --apply to create.")
+        print("DRY RUN -- nothing was changed. Re-run with --apply to sync.")
         return 0
+
+    only_this_team = Actions(root=[action])
+
+    def sync(metabug) -> bool:
+        try:
+            execute_action(_sync_request(metabug), only_this_team)
+        except IgnoreInvalidRequestError as exc:
+            print(f"    skipped bug {metabug.id}: {exc}")
+            return False
+        return True
 
     created = 0
     for metabug in would_create:
         # Re-check: an earlier iteration may have created it as someone's
         # outer metabug.
         fresh = bugzilla_service.refresh_bug_data(metabug)
-        if mirror_issue_key(fresh, project_key):
+        if mirror_issue_key(fresh, project_key) or not sync(fresh):
             continue
-        context = _context(action, fresh, Operation.CREATE)
-        key = ensure_mirror_epic(context, fresh, jira_service, bugzilla_service)
+        key = mirror_issue_key(bugzilla_service.refresh_bug_data(fresh), project_key)
         if key:
             created += 1
             print(f"    created {key} for bug {fresh.id}")
     print(f"\ncreated {created} Epic(s)")
+
+    if resync:
+        resynced = 0
+        for metabug, key in already_epic:
+            if sync(metabug):
+                resynced += 1
+                print(f"    re-synced {key} for bug {metabug.id}")
+        print(f"re-synced {resynced} Epic(s)")
     return 0
 
 
@@ -222,6 +268,12 @@ def main(argv=None) -> int:
         type=int,
         default=None,
         help="only mirror metabugs changed in the last N days (default: no age filter)",
+    )
+    parser.add_argument(
+        "--resync",
+        action="store_true",
+        help="also re-sync Epics that already exist (fixes Epics created bare "
+        "by earlier versions of this script)",
     )
     parser.add_argument(
         "--include-closed",
@@ -241,6 +293,7 @@ def main(argv=None) -> int:
         apply=args.apply,
         include_closed=args.include_closed,
         active_within_days=args.active_within_days,
+        resync=args.resync,
     )
 
 
