@@ -235,3 +235,41 @@ def test_depends_on_makes_an_unparented_issue_a_child(sandbox, synced_bug):
         for link in fields.get("issuelinks", [])
     }
     assert epic not in linked
+
+
+def test_assignee_from_jira_reaches_the_bug(sandbox, synced_bug):
+    """The production bug: a native webhook names the assignee by accountId
+    only, and the bug was never assigned -- nor moved to ASSIGNED, which BMO
+    accepts only on an assigned bug."""
+    bug_id, key = synced_bug("assigned in Jira")
+    me = sandbox.me()
+    sandbox._jira.put(
+        f"{sandbox.jira}/rest/api/2/issue/{key}/assignee",
+        json={"accountId": me["accountId"]},
+        timeout=30,
+    ).raise_for_status()
+
+    response = sandbox.post_jira_event(key, [("assignee", None, me["displayName"])])
+    assert response.status_code == 200, response.text
+    assert sandbox.bug(bug_id)["assigned_to"].lower() == me["emailAddress"].lower()
+
+
+def test_in_progress_on_an_unassigned_bug_assigns_and_moves_it(sandbox, synced_bug):
+    import os
+
+    bug_id, key = synced_bug("in progress, unassigned in Bugzilla")
+    me = sandbox.me()
+    sandbox._jira.put(
+        f"{sandbox.jira}/rest/api/2/issue/{key}/assignee",
+        json={"accountId": me["accountId"]},
+        timeout=30,
+    ).raise_for_status()
+    target = os.environ.get("JBI_E2E_CHANGES_STATUS", "In Progress")
+    before = sandbox.issue(key, fields="status")["fields"]["status"]["name"]
+    sandbox.transition(key, target)
+
+    response = sandbox.post_jira_event(key, [("status", before, target)])
+    assert response.status_code == 200, response.text
+    bug = sandbox.bug(bug_id)
+    assert bug["status"] == "ASSIGNED"
+    assert bug["assigned_to"].lower() == me["emailAddress"].lower()

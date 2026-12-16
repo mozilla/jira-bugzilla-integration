@@ -1,0 +1,98 @@
+{
+    "timestamp": 1797443820250,
+    "webhookEvent": "jira:issue_updated",
+    "issue_event_type_name": "issue_assigned",
+    "user": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=712020%3Aperson",
+        "accountId": "712020:person",
+        "avatarUrls": {
+            "48x48": "https://example.invalid/a.png"
+        },
+        "displayName": "A Person",
+        "active": true,
+        "timeZone": "America/Indiana/Indianapolis",
+        "accountType": "atlassian"
+    },
+    "issue": {
+        "id": "819609",
+        "self": "https://example.atlassian.net/rest/api/2/issue/819609",
+        "key": "JBI-234",
+        "fields": {
+            "summary": "test epic blocker",
+            "created": "2026-12-16T09:36:34.868-0500",
+            "updated": "2026-12-16T09:37:00.250-0500",
+            "issuetype": {
+                "id": "10020",
+                "name": "Bug",
+                "subtask": false,
+                "hierarchyLevel": 0
+            },
+            "project": {
+                "id": "11200",
+                "key": "JBI",
+                "name": "JBI",
+                "projectTypeKey": "software"
+            },
+            "status": {
+                "id": "10039",
+                "name": "Backlog",
+                "statusCategory": {
+                    "id": 2,
+                    "key": "new",
+                    "colorName": "blue-gray",
+                    "name": "To Do"
+                }
+            },
+            "resolution": null,
+            "priority": {
+                "id": "10004",
+                "name": "None"
+            },
+            "labels": [
+                "aiplatform",
+                "bugzilla"
+            ],
+            "security": null,
+            "assignee": {
+                "self": "https://example.atlassian.net/rest/api/2/user?accountId=712020%3Aperson",
+                "accountId": "712020:person",
+                "avatarUrls": {
+                    "48x48": "https://example.invalid/a.png"
+                },
+                "displayName": "A Person",
+                "active": true,
+                "timeZone": "America/Indiana/Indianapolis",
+                "accountType": "atlassian"
+            },
+            "reporter": {
+                "self": "https://example.atlassian.net/rest/api/2/user?accountId=jbi-automation-account",
+                "accountId": "jbi-automation-account",
+                "displayName": "Jira Automation",
+                "active": true,
+                "accountType": "atlassian"
+            },
+            "creator": {
+                "accountId": "jbi-automation-account",
+                "displayName": "Jira Automation",
+                "active": true,
+                "accountType": "atlassian"
+            }
+        }
+    },
+    "changelog": {
+        "id": "7284412",
+        "items": [
+            {
+                "field": "assignee",
+                "fieldtype": "jira",
+                "fieldId": "assignee",
+                "from": null,
+                "fromString": null,
+                "to": "712020:person",
+                "toString": "A Person",
+                "tmpFromAccountId": null,
+                "tmpToAccountId": "712020:person"
+            }
+        ]
+    }
+}

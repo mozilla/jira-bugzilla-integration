@@ -11,7 +11,7 @@ Bugzilla like a dev instance.
 |---|---|
 | JBI, its config, both APIs | real |
 | BMO's webhook | stood in for: the test posts the event JBI would receive |
-| The Jira webhook | stood in for: the test builds an event from the live issue and posts it to `/jira_webhook` (in the Automation-body shape, which JBI also accepts; the native webhook sends the same fields and more) |
+| The Jira webhook | stood in for: the test builds a **native Jira Cloud webhook** event from the live issue -- with every user's email removed, as Jira sends it -- and posts it to `/jira_webhook` |
 
 The producers cannot be pointed at a developer machine, so the tests cover
 everything from "event arrives" onwards. The Jira events name a separate
@@ -65,6 +65,8 @@ Optional:
 | metabug | Phase 2: tagged metabug -> Epic, nesting -> "blocks" link, child parented |
 | release data | Phase 2: `bz-status-`/`bz-milestone-` labels, swapped on change |
 | depends on | a metabug's Depends On makes an unparented issue a child of its Epic, with no link to its own parent |
+| assignee from Jira | assigning yourself in Jira reaches the bug, although the webhook carries no email |
+| in progress, unassigned | an unassigned bug moved to In Progress in Jira becomes ASSIGNED to the Jira assignee |
 
 Each run creates a handful of bugs and issues and cleans them up afterwards:
 issues are deleted; bugs, which Bugzilla cannot delete, are resolved INVALID.
