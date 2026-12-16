@@ -65,14 +65,14 @@
                 "accountType": "atlassian"
             },
             "reporter": {
-                "self": "https://example.atlassian.net/rest/api/2/user?accountId=60268e5efaaf2a00682c624e",
-                "accountId": "60268e5efaaf2a00682c624e",
+                "self": "https://example.atlassian.net/rest/api/2/user?accountId=jbi-automation-account",
+                "accountId": "jbi-automation-account",
                 "displayName": "Jira Automation",
                 "active": true,
                 "accountType": "atlassian"
             },
             "creator": {
-                "accountId": "60268e5efaaf2a00682c624e",
+                "accountId": "jbi-automation-account",
                 "displayName": "Jira Automation",
                 "active": true,
                 "accountType": "atlassian"
