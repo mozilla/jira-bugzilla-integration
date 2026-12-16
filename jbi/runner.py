@@ -226,6 +226,45 @@ class Executor:
         return True, {"responses": responses}
 
 
+# JBI's own Bugzilla login, looked up with its API key the first time it is
+# needed. `BUGZILLA_BOT_LOGIN`, when set, takes precedence and is applied to
+# every action (the gate above); the looked-up login only to onboarded ones.
+_resolved_bugzilla_login: Optional[str] = None
+
+
+def resolve_bugzilla_bot_login() -> Optional[str]:
+    """Find out which Bugzilla account JBI's API key belongs to, and remember it.
+
+    Never raises: if Bugzilla can't be reached the next event tries again,
+    and read-before-write still stops an unsuppressed echo from oscillating.
+    """
+    global _resolved_bugzilla_login
+
+    if _resolved_bugzilla_login:
+        return _resolved_bugzilla_login
+    try:
+        me = get_bugzilla_service().client.whoami()
+    except Exception:
+        logger.warning(
+            "Could not look up the Bugzilla account JBI authenticates as",
+            exc_info=True,
+        )
+        return None
+    login = me.get("name") if isinstance(me, dict) else None
+    if not isinstance(login, str) or not login:
+        return None
+    _resolved_bugzilla_login = login
+    logger.info("JBI's own Bugzilla login resolved: %s", login)
+    return login
+
+
+def is_own_bugzilla_event(event: bugzilla_models.WebhookEvent) -> bool:
+    """True when the event was caused by JBI's own (looked-up) Bugzilla account."""
+    if not (event.user and event.user.login):
+        return False
+    return event.user.login == resolve_bugzilla_bot_login()
+
+
 async def execute_or_queue(
     request: bugzilla_models.WebhookRequest, queue: DeadLetterQueue, actions: Actions
 ):
@@ -320,17 +359,35 @@ def execute_action(
                 f"ignore event authored by JBI itself ({event.user.login})"
             )
 
+        # The same gate when the login was not configured but looked up: it
+        # applies to onboarded (two-way) actions only, so every other team's
+        # one-way sync behaves exactly as before.
+        self_authored = is_own_bugzilla_event(event)
+
         try:
             relevant_actions = lookup_actions(bug, actions)
         except ActionNotFoundError as err:
             # An untagged metabug belongs to no team itself, but the bugs it
             # depends on do. Its Depends On is the same relationship as their
             # Blocks, so it is applied for their teams instead of dropped.
-            if adopted := adopt_for_untagged_metabug(bug, event, actions):
+            # Adoption is for onboarded teams only, so JBI's own change to
+            # the metabug is not adopted again.
+            if not self_authored and (
+                adopted := adopt_for_untagged_metabug(bug, event, actions)
+            ):
                 return adopted
             raise IgnoreInvalidRequestError(
                 f"no bug whiteboard matching action tags: {err}"
             ) from err
+
+        if self_authored:
+            relevant_actions = [
+                a for a in relevant_actions if not a.parameters.jira_inbound_enabled
+            ]
+            if not relevant_actions:
+                raise IgnoreInvalidRequestError(
+                    f"ignore event authored by JBI itself ({event.user.login})"  # type: ignore[union-attr]
+                )
 
         logger.info(
             "Handling incoming request",

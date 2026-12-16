@@ -123,6 +123,13 @@ class BugzillaClient:
         return "id" in resp
 
     @instrumented_method
+    def whoami(self) -> dict:
+        """Return the account the API key belongs to (`name` is its login)."""
+        # https://bugzilla.readthedocs.io/en/latest/api/core/v1/user.html#who-am-i
+        resp: dict = self._call("GET", f"{self.base_url}/rest/whoami")
+        return resp
+
+    @instrumented_method
     def get_bug(self, bugid) -> Bug:
         """Retrieve details about the specified bug id."""
         # https://bugzilla.readthedocs.io/en/latest/api/core/v1/bug.html#rest-single-bug

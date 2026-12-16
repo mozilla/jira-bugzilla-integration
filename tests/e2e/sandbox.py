@@ -186,6 +186,15 @@ class Sandbox:
         )
         resp.raise_for_status()
 
+    def last_change(self, bug_id: int) -> dict:
+        """The bug's latest history entry: who made it, and which fields."""
+        resp = self._bmo.get(f"{self.bmo}/rest/bug/{bug_id}/history", timeout=30)
+        resp.raise_for_status()
+        return resp.json()["bugs"][0]["history"][-1]
+
+    def jira_comment_count(self, key: str) -> int:
+        return len(self.issue(key, fields="comment")["fields"]["comment"]["comments"])
+
     def status_transitions(self, key: str) -> int:
         histories = self.issue(key, fields="status", expand="changelog")["changelog"][
             "histories"
@@ -200,6 +209,7 @@ class Sandbox:
         action: str = "create",
         changed: tuple[str, ...] = (),
         attachment: Optional[dict] = None,
+        actor: str = "e2e@localhost",
     ) -> dict:
         bug = self.bug(bug_id)
         target = "bug"
@@ -214,7 +224,7 @@ class Sandbox:
                 "target": target,
                 "routing_key": f"{target}.{action}",
                 "time": now_iso(),
-                "user": {"id": 0, "login": "e2e@localhost", "real_name": "e2e"},
+                "user": {"id": 0, "login": actor, "real_name": "e2e"},
                 "changes": [
                     {"field": f, "removed": "", "added": str(bug.get(f, ""))}
                     for f in changed

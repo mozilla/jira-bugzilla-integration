@@ -326,3 +326,54 @@ def test_reopening_from_either_side_reopens_both(sandbox, synced_bug):
     assert sandbox.eventually(lambda: category() != "done", SLA_SECONDS), (
         "the Bugzilla reopen did not reach the issue"
     )
+
+
+def test_jbis_own_bugzilla_write_does_not_come_back(sandbox, synced_bug):
+    """With BUGZILLA_BOT_LOGIN unset (production), JBI looks up its own login.
+
+    In production JBI's write of ASSIGNED came back as a Bugzilla event,
+    moved ENG REVIEW to In Progress, and posted a change comment. Here JBI
+    writes to the bug from a Jira change, then the event Bugzilla would send
+    for that write -- author and fields taken from the bug's real history --
+    is delivered: it must change nothing in Jira.
+    """
+    import os
+
+    assert not os.environ.get("BUGZILLA_BOT_LOGIN"), "run with it unset"
+    bug_id, key = synced_bug("own bugzilla write is ignored")
+    me = sandbox.me()
+    sandbox._jira.put(
+        f"{sandbox.jira}/rest/api/2/issue/{key}/assignee",
+        json={"accountId": me["accountId"]},
+        timeout=30,
+    ).raise_for_status()
+    # The production sequence: a person moves the issue to the review status;
+    # JBI writes ASSIGNED to the bug, and that write must not come back and
+    # move the issue to In Progress.
+    target = os.environ.get("JBI_E2E_REVIEW_STATUS", "In Review")
+    before = sandbox.issue(key, fields="status")["fields"]["status"]["name"]
+    sandbox.transition(key, target)
+    assert sandbox.post_jira_event(key, [("status", before, target)]).status_code == 200
+    assert sandbox.bug(bug_id)["status"] == "ASSIGNED"
+
+    write = sandbox.last_change(bug_id)
+    fields = tuple(c["field_name"] for c in write["changes"])
+    assert "status" in fields
+    comments, transitions = (
+        sandbox.jira_comment_count(key),
+        sandbox.status_transitions(key),
+    )
+
+    result = sandbox.post_bugzilla_event(
+        bug_id, "modify", changed=fields, actor=write["who"]
+    )
+
+    assert "authored by JBI itself" in str(result), result
+    assert sandbox.jira_comment_count(key) == comments
+    assert sandbox.status_transitions(key) == transitions
+    status = sandbox.issue(key, fields="status")["fields"]["status"]["name"]
+    assert status == target, f"JBI's own write bounced the issue to {status!r}"
+
+    # The same change made by a person is still processed.
+    result = sandbox.post_bugzilla_event(bug_id, "modify", changed=fields)
+    assert "authored by JBI itself" not in str(result), result

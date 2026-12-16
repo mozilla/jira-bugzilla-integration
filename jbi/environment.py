@@ -41,8 +41,10 @@ class Settings(BaseSettings):
     bugzilla_api_key: str
 
     # Identity of JBI's own service accounts, used to suppress the events its
-    # own writes generate (Invariant C of the bidirectional sync plan). Unset
-    # means "no suppression", which is today's behavior.
+    # own writes generate (Invariant C of the bidirectional sync plan). Both
+    # are optional: unset, JBI looks its own accounts up with its credentials.
+    # A looked-up Bugzilla login suppresses events for onboarded actions only;
+    # a configured one applies to every action.
     jira_bot_account_id: Optional[str] = None
     bugzilla_bot_login: Optional[str] = None
 
