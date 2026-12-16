@@ -22,6 +22,15 @@ import requests
 UNIQUE = uuid.uuid4().hex[:8]
 
 
+def without_emails(node: Any) -> Any:
+    """A copy with every `emailAddress` removed, as Jira webhooks send users."""
+    if isinstance(node, dict):
+        return {k: without_emails(v) for k, v in node.items() if k != "emailAddress"}
+    if isinstance(node, list):
+        return [without_emails(v) for v in node]
+    return node
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -224,67 +233,60 @@ class Sandbox:
         changes: list[tuple[str, str, str]] = (),  # type: ignore[assignment]
         comment: Optional[dict] = None,
     ) -> requests.Response:
-        """Post the Jira event JBI would receive, built from the live issue."""
-        f = self.issue(key)["fields"]
+        """Post what the native Jira Cloud webhook sends, built from the live issue.
+
+        Native, not Automation-shaped: the issue as Jira's REST API represents
+        it, **with every user's email removed** (webhooks identify people by
+        accountId only), and Jira's own changelog items. An earlier
+        Automation-shaped stand-in carried emails and hid a production bug.
+        """
+        issue = self.issue(key)
         # The change was made with JBI's own credentials (the sandbox has no
-        # second account), but the event models what the Jira webhook sends
-        # for a *person's* change: a different initiator. With JBI's id here,
+        # second account), but the event models what the webhook sends for a
+        # *person's* change: a different initiator. With JBI's id here,
         # Invariant C would correctly ignore the event.
         human = {
             "accountId": self.env.get("JBI_E2E_ACTOR_ACCOUNT_ID") or "e2e-human",
             "displayName": "e2e human",
+            "active": True,
+            "accountType": "atlassian",
         }
-
-        def named(value):
-            return {"name": (value or {}).get("name", "")}
-
-        assignee = f.get("assignee") or {}
+        fields = without_emails(issue["fields"])
         payload: dict[str, Any] = {
-            "webhookEvent": "comment_created" if comment else "jira:issue_updated",
             "timestamp": int(time.time() * 1000),
+            "webhookEvent": "comment_created" if comment else "jira:issue_updated",
             "user": human,
             "issue": {
-                "id": self.issue(key, fields="key")["id"],
+                "id": issue["id"],
+                "self": issue.get("self"),
                 "key": key,
-                "fields": {
-                    "summary": f.get("summary"),
-                    "project": {"key": f["project"]["key"]},
-                    "created": f.get("created"),
-                    "reporter": {
-                        "accountId": (f.get("reporter") or {}).get("accountId", "")
-                    },
-                    "status": {
-                        "name": f["status"]["name"],
-                        "statusCategory": {"key": f["status"]["statusCategory"]["key"]},
-                    },
-                    "resolution": named(f.get("resolution")),
-                    "priority": named(f.get("priority")),
-                    "assignee": {
-                        "accountId": assignee.get("accountId", ""),
-                        "displayName": assignee.get("displayName", ""),
-                        "emailAddress": assignee.get("emailAddress", ""),
-                    },
-                    "security": named(f.get("security")),
-                    "labels": f.get("labels") or [],
-                },
-            },
-            "changelog": {
-                "items": [{"field": "__rule__"}]
-                + [
-                    {"field": field, "fromString": old, "toString": new}
-                    for field, old, new in changes
-                ]
+                "fields": fields,
             },
         }
         if comment:
             payload["comment"] = {
-                "id": comment["id"],
-                "body": comment["body"],
-                "internal": "false",
-                "visibility": {"type": "", "value": ""},
-                "author": {**human, "emailAddress": ""},
+                **without_emails({k: v for k, v in comment.items() if k != "author"}),
+                "author": human,
+                "updateAuthor": human,
             }
-            payload["changelog"] = {"items": [{"field": "comment"}]}
+        else:
+            assignee = (fields.get("assignee") or {}).get("accountId")
+            payload["issue_event_type_name"] = "issue_generic"
+            payload["changelog"] = {
+                "id": str(int(time.time())),
+                "items": [
+                    {
+                        "field": field,
+                        "fieldtype": "jira",
+                        "fieldId": field.lower(),
+                        "from": None,
+                        "fromString": old,
+                        "to": assignee if field == "assignee" else None,
+                        "toString": new,
+                    }
+                    for field, old, new in changes
+                ],
+            }
         return self._jbi.post(f"{self.jbi}/jira_webhook", json=payload, timeout=180)
 
     # --- Waiting and cleanup ---------------------------------------------------

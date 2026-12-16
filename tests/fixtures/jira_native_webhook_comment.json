@@ -1,0 +1,57 @@
+{
+    "timestamp": 1797443900000,
+    "webhookEvent": "comment_created",
+    "comment": {
+        "self": "https://example.atlassian.net/rest/api/2/issue/819609/comment/1300001",
+        "id": "1300001",
+        "author": {
+            "accountId": "712020:person",
+            "displayName": "A Person",
+            "active": true,
+            "accountType": "atlassian"
+        },
+        "body": "Looks good from Jira.",
+        "updateAuthor": {
+            "accountId": "712020:person",
+            "displayName": "A Person",
+            "active": true
+        },
+        "created": "2026-12-16T09:40:00.000-0500",
+        "updated": "2026-12-16T09:40:00.000-0500",
+        "jsdPublic": true
+    },
+    "issue": {
+        "id": "819609",
+        "self": "https://example.atlassian.net/rest/api/2/issue/819609",
+        "key": "JBI-234",
+        "fields": {
+            "summary": "test epic blocker",
+            "issuetype": {
+                "id": "10020",
+                "name": "Bug"
+            },
+            "project": {
+                "id": "11200",
+                "key": "JBI",
+                "name": "JBI"
+            },
+            "assignee": {
+                "accountId": "712020:person",
+                "displayName": "A Person",
+                "active": true
+            },
+            "priority": {
+                "id": "10004",
+                "name": "None"
+            },
+            "status": {
+                "id": "3",
+                "name": "In Progress",
+                "statusCategory": {
+                    "id": 4,
+                    "key": "indeterminate"
+                }
+            }
+        }
+    }
+}
