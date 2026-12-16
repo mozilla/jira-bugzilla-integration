@@ -273,3 +273,56 @@ def test_in_progress_on_an_unassigned_bug_assigns_and_moves_it(sandbox, synced_b
     bug = sandbox.bug(bug_id)
     assert bug["status"] == "ASSIGNED"
     assert bug["assigned_to"].lower() == me["emailAddress"].lower()
+
+
+def test_reopening_from_either_side_reopens_both(sandbox, synced_bug):
+    """Close in Bugzilla, reopen in Jira; close in Jira, reopen in Bugzilla.
+
+    Production (AIPLAT-1948): a Jira reopen to In Progress left the bug
+    RESOLVED, because In Progress mapped to ASSIGNED and BMO refuses
+    RESOLVED -> ASSIGNED. A reopen has to go through REOPENED.
+    """
+    import os
+
+    bug_id, key = synced_bug("reopen from either side")
+    done = sandbox.env.get("JBI_E2E_DONE_STATUS", "Closed")
+    reopen_to = os.environ.get("JBI_E2E_CHANGES_STATUS", "In Progress")
+
+    def category():
+        status = sandbox.issue(key, fields="status")["fields"]["status"]
+        return status["statusCategory"]["key"]
+
+    # 1. Close in Bugzilla -> the issue closes.
+    sandbox.update_bug(bug_id, status="RESOLVED", resolution="FIXED")
+    sandbox.post_bugzilla_event(bug_id, "modify", changed=("status", "resolution"))
+    assert sandbox.eventually(lambda: category() == "done", SLA_SECONDS)
+
+    # 2. Reopen in Jira -> the bug reopens, with its resolution cleared.
+    before = sandbox.issue(key, fields="status")["fields"]["status"]["name"]
+    sandbox.transition(key, reopen_to)
+    response = sandbox.post_jira_event(
+        key, [("resolution", "Done", None), ("status", before, reopen_to)]
+    )
+    assert response.status_code == 200, response.text
+    bug = sandbox.eventually(
+        lambda: (b := sandbox.bug(bug_id))["status"] == "REOPENED" and b, SLA_SECONDS
+    )
+    assert bug, (
+        f"the Jira reopen did not reach the bug: {sandbox.bug(bug_id)['status']}"
+    )
+    assert bug["resolution"] == ""
+
+    # 3. Close in Jira -> the bug closes.
+    sandbox.transition(key, done, "Fixed")
+    response = sandbox.post_jira_event(key, [("status", reopen_to, done)])
+    assert response.status_code == 200, response.text
+    assert sandbox.eventually(
+        lambda: sandbox.bug(bug_id)["status"] == "RESOLVED", SLA_SECONDS
+    )
+
+    # 4. Reopen in Bugzilla -> the issue reopens.
+    sandbox.update_bug(bug_id, status="REOPENED", resolution="")
+    sandbox.post_bugzilla_event(bug_id, "modify", changed=("status", "resolution"))
+    assert sandbox.eventually(lambda: category() != "done", SLA_SECONDS), (
+        "the Bugzilla reopen did not reach the issue"
+    )

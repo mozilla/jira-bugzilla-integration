@@ -106,16 +106,23 @@ def reverse_status_for(context: ReverseContext) -> Optional[str]:
     if not category:
         return None
 
+    bug_is_closed = (context.bug.status or "") in RESOLVED_STATUSES
     overrides = context.action.parameters.reverse_status_overrides
     if category in overrides:
-        return overrides[category]
+        target: Optional[str] = overrides[category]
+    elif category == "new":
+        target = REOPENED_STATUS if bug_is_closed else None
+    else:
+        target = REVERSE_STATUS_CATEGORY_MAP.get(category)
 
-    if category == "new":
-        if (context.bug.status or "") in RESOLVED_STATUSES:
-            return REOPENED_STATUS
-        return None
-
-    return REVERSE_STATUS_CATEGORY_MAP.get(category)
+    # Reopening a closed bug must go through REOPENED: BMO's workflow refuses
+    # RESOLVED -> ASSIGNED (confirmed on the dev instance: HTTP 400 "You are
+    # not allowed to change the bug status from RESOLVED to ASSIGNED"). A
+    # Jira reopen usually lands on an In Progress-type status, so without
+    # this the write was rejected and the bug stayed closed.
+    if bug_is_closed and target and target not in RESOLVED_STATUSES:
+        return REOPENED_STATUS
+    return target
 
 
 def invert_resolution_map(resolution_map: dict[str, str]) -> dict[str, str]:

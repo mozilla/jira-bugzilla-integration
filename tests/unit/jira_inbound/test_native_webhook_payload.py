@@ -187,6 +187,37 @@ def test_each_field_change_reaches_the_bug(
         assert written.get(key) == value, (key, written)
 
 
+def test_reopening_a_closed_issue_reopens_the_bug(actions, linked_bug, mocked_bugzilla):
+    """AIPLAT-1948 in production: Closed -> In Progress left the bug RESOLVED.
+
+    The changelog below is the one Jira sent. In Progress is in the
+    indeterminate category, which mapped to ASSIGNED, and BMO refuses
+    RESOLVED -> ASSIGNED; the bug has to go through REOPENED.
+    """
+    mocked_bugzilla.get_bug.return_value = linked_bug.model_copy(
+        update={
+            "status": "RESOLVED",
+            "resolution": "FIXED",
+            "assigned_to": "person@mozilla.com",
+        }
+    )
+
+    execute_jira_event(
+        _event(
+            {"status": IN_PROGRESS, "resolution": None},
+            [
+                _item("resolution", "Done", None),
+                _item("status", "Closed", "In Progress"),
+            ],
+        ),
+        actions,
+    )
+
+    written = _written(mocked_bugzilla)
+    assert written.get("status") == "REOPENED", written
+    assert written.get("resolution") == "", written
+
+
 def test_a_comment_reaches_the_bug(actions, linked_bug, mocked_bugzilla):
     execute_jira_event(JiraWebhookRequest.model_validate(COMMENT_EVENT), actions)
 

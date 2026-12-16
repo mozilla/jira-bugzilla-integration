@@ -215,7 +215,11 @@ def test_reopening_clears_a_stale_resolution(
     mocked_service,
     mocked_bugzilla,
 ):
-    """An open bug that still claims to be FIXED is worse than either state."""
+    """An open bug that still claims to be FIXED is worse than either state.
+
+    Reopening to an In Progress-type status goes through REOPENED, not
+    ASSIGNED: BMO refuses RESOLVED -> ASSIGNED with a 400.
+    """
     context = make_context(
         action_factory,
         bug_factory,
@@ -227,7 +231,54 @@ def test_reopening_clears_a_stale_resolution(
     jira_steps.writeback_status(context, bugzilla_service=mocked_service)
 
     written = mocked_bugzilla.update_bug.call_args.kwargs
-    assert written == {"status": "ASSIGNED", "resolution": ""}
+    assert written == {"status": "REOPENED", "resolution": ""}
+
+
+@pytest.mark.parametrize("bug_status", ["RESOLVED", "VERIFIED", "CLOSED"])
+@pytest.mark.parametrize("category", ["new", "indeterminate"])
+def test_any_jira_reopen_of_a_closed_bug_writes_reopened(
+    action_factory, bug_factory, jira_webhook_request_factory, bug_status, category
+):
+    context = make_context(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        bug_kwargs={"status": bug_status, "resolution": "FIXED"},
+        issue__fields__status__statusCategory__key=category,
+    )
+
+    assert jira_steps.reverse_status_for(context) == "REOPENED"
+
+
+def test_an_override_to_an_open_status_on_a_closed_bug_still_reopens(
+    action_factory, bug_factory, jira_webhook_request_factory
+):
+    context = make_context(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        action_kwargs={
+            "parameters__reverse_status_overrides": {"indeterminate": "ASSIGNED"}
+        },
+        bug_kwargs={"status": "RESOLVED", "resolution": "FIXED"},
+        issue__fields__status__statusCategory__key="indeterminate",
+    )
+
+    assert jira_steps.reverse_status_for(context) == "REOPENED"
+
+
+def test_in_progress_on_an_open_bug_is_still_assigned(
+    action_factory, bug_factory, jira_webhook_request_factory
+):
+    context = make_context(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        bug_kwargs={"status": "REOPENED", "resolution": ""},
+        issue__fields__status__statusCategory__key="indeterminate",
+    )
+
+    assert jira_steps.reverse_status_for(context) == "ASSIGNED"
 
 
 def test_status_override_wins_over_the_default_category_map(
