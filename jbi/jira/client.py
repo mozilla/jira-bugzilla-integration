@@ -83,6 +83,7 @@ class JiraClient(Jira):
     get_project = instrumented_method(Jira.get_project)
     get_issue_remote_links = instrumented_method(Jira.get_issue_remote_links)
     myself = instrumented_method(Jira.myself)
+    user = instrumented_method(Jira.user)
 
     @instrumented_method
     def get_issue_transitions_with_fields(self, issue_key: str) -> list[dict]:

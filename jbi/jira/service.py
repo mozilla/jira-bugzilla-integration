@@ -24,6 +24,9 @@ from .client import JiraClient, JiraCreateError
 
 settings = environment.get_settings()
 
+# accountId -> email, for people Jira has told us about (see `get_user_email`).
+_user_email_cache: dict[str, str] = {}
+
 logger = logging.getLogger(__name__)
 
 JIRA_REQUIRED_PERMISSIONS = {
@@ -503,6 +506,30 @@ class JiraService:
         )
         response = self.client.create_issue(fields=fields)
         return response[0] if isinstance(response, list) else response
+
+    def get_user_email(self, account_id: str) -> Optional[str]:
+        """Return the email of a Jira account, or `None` if Jira won't say.
+
+        Jira Cloud webhooks identify people by `accountId` only; the email is
+        left out of the payload. Reverse sync matches people by email, so it
+        asks Jira's user API -- the same "Browse users and groups" access the
+        forward direction already uses to assign issues. Emails found are
+        remembered for the life of the process; a miss is not, so a person
+        who later makes their email visible is picked up.
+        """
+        if account_id in _user_email_cache:
+            return _user_email_cache[account_id]
+        try:
+            user = self.client.user(account_id=account_id) or {}
+        except Exception:  # noqa: BLE001 -- a lookup failure is "unknown", not an error
+            logger.warning(
+                "Could not look up Jira account %s", account_id, exc_info=True
+            )
+            return None
+        email = (user.get("emailAddress") or "").strip() or None
+        if email:
+            _user_email_cache[account_id] = email
+        return email
 
     def get_issue_parent(self, context: ActionContext, issue_key: str) -> Optional[str]:
         """Return the key of the issue's parent, or `None` when it has none."""

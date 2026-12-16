@@ -421,8 +421,10 @@ def test_unresolvable_assignee_leaves_the_bug_alone(
     mocked_bugzilla,
     jira_changelog_item_factory,
     jira_user_factory,
+    mocked_jira,
 ):
     """Hidden email and no override: never guess who this is."""
+    mocked_jira.user.return_value = {"accountId": "account-id-z"}  # Jira hides it too
     context = make_context(
         action_factory,
         bug_factory,
@@ -1493,3 +1495,203 @@ def test_a_rejected_step_warning_says_why_bugzilla_refused(
 
     messages = [r.message for r in capturelogs.records]
     assert any("You must select a resolution." in m for m in messages), messages
+
+
+# --- Jira webhooks send no email: look the person up ------------------------
+
+
+@pytest.fixture(autouse=False)
+def fresh_email_cache():
+    from jbi.jira import service
+
+    service._user_email_cache.clear()
+    yield
+    service._user_email_cache.clear()
+
+
+def _assignee_event_without_email(
+    action_factory,
+    bug_factory,
+    jira_webhook_request_factory,
+    jira_changelog_item_factory,
+    jira_user_factory,
+    **bug,
+):
+    """What a Jira Cloud webhook really sends: accountId and name, no email."""
+    return make_context(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        bug_kwargs={"assigned_to": "nobody@mozilla.org", **bug},
+        changelog__items=[jira_changelog_item_factory(field="assignee")],
+        issue__fields__assignee=jira_user_factory(
+            accountId="acc-john", displayName="John", emailAddress=None
+        ),
+    )
+
+
+def test_assignee_without_email_is_looked_up_in_jira(
+    action_factory,
+    bug_factory,
+    jira_webhook_request_factory,
+    jira_changelog_item_factory,
+    jira_user_factory,
+    mocked_service,
+    mocked_bugzilla,
+    mocked_jira,
+    fresh_email_cache,
+):
+    """Production bug: the webhook carries no email, so nothing was written."""
+    mocked_jira.user.return_value = {
+        "accountId": "acc-john",
+        "emailAddress": "john@mozilla.com",
+    }
+    context = _assignee_event_without_email(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        jira_changelog_item_factory,
+        jira_user_factory,
+    )
+
+    with mock.patch("jbi.jira_steps.get_identity_map", return_value=IdentityMap()):
+        status, _ = jira_steps.writeback_assignee(
+            context, bugzilla_service=mocked_service
+        )
+
+    assert status == ReverseStepStatus.SUCCESS
+    mocked_jira.user.assert_called_once_with(account_id="acc-john")
+    mocked_bugzilla.update_bug.assert_called_once_with(
+        context.bug.id, assigned_to="john@mozilla.com"
+    )
+
+
+def test_in_progress_on_an_unassigned_bug_uses_the_looked_up_assignee(
+    action_factory,
+    bug_factory,
+    jira_webhook_request_factory,
+    jira_changelog_item_factory,
+    jira_user_factory,
+    mocked_service,
+    mocked_bugzilla,
+    mocked_jira,
+    fresh_email_cache,
+):
+    """The same gap blocked the status: BMO accepts ASSIGNED only with an assignee."""
+    mocked_jira.user.return_value = {"emailAddress": "john@mozilla.com"}
+    context = make_context(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        bug_kwargs={
+            "assigned_to": "nobody@mozilla.org",
+            "status": "NEW",
+            "resolution": "",
+        },
+        changelog__items=[
+            jira_changelog_item_factory(
+                field="status", fromString="Backlog", toString="In Progress"
+            )
+        ],
+        issue__fields__status__statusCategory__key="indeterminate",
+        issue__fields__assignee=jira_user_factory(
+            accountId="acc-john", emailAddress=None
+        ),
+    )
+
+    with mock.patch("jbi.jira_steps.get_identity_map", return_value=IdentityMap()):
+        status, _ = jira_steps.writeback_status(
+            context, bugzilla_service=mocked_service
+        )
+
+    assert status == ReverseStepStatus.SUCCESS
+    kwargs = mocked_bugzilla.update_bug.call_args.kwargs
+    assert (
+        kwargs["status"] == "ASSIGNED" and kwargs["assigned_to"] == "john@mozilla.com"
+    )
+
+
+def test_identity_map_still_wins_over_the_lookup(
+    action_factory,
+    bug_factory,
+    jira_webhook_request_factory,
+    jira_changelog_item_factory,
+    jira_user_factory,
+    mocked_service,
+    mocked_bugzilla,
+    mocked_jira,
+    fresh_email_cache,
+):
+    from jbi.identity import IdentityEntry
+
+    context = _assignee_event_without_email(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        jira_changelog_item_factory,
+        jira_user_factory,
+    )
+    override = IdentityMap(
+        users=[
+            IdentityEntry(bmo_email="johnbmo@mozilla.com", jira_account_id="acc-john")
+        ]
+    )
+
+    with mock.patch("jbi.jira_steps.get_identity_map", return_value=override):
+        jira_steps.writeback_assignee(context, bugzilla_service=mocked_service)
+
+    assert not mocked_jira.user.called
+    mocked_bugzilla.update_bug.assert_called_once_with(
+        context.bug.id, assigned_to="johnbmo@mozilla.com"
+    )
+
+
+@pytest.mark.parametrize(
+    "lookup", [{"accountId": "acc-john"}, RuntimeError("jira down")]
+)
+def test_a_failed_or_empty_lookup_leaves_the_bug_alone(
+    action_factory,
+    bug_factory,
+    jira_webhook_request_factory,
+    jira_changelog_item_factory,
+    jira_user_factory,
+    mocked_service,
+    mocked_bugzilla,
+    mocked_jira,
+    fresh_email_cache,
+    lookup,
+):
+    if isinstance(lookup, Exception):
+        mocked_jira.user.side_effect = lookup
+    else:
+        mocked_jira.user.return_value = lookup
+    context = _assignee_event_without_email(
+        action_factory,
+        bug_factory,
+        jira_webhook_request_factory,
+        jira_changelog_item_factory,
+        jira_user_factory,
+    )
+
+    with mock.patch("jbi.jira_steps.get_identity_map", return_value=IdentityMap()):
+        status, _ = jira_steps.writeback_assignee(
+            context, bugzilla_service=mocked_service
+        )
+
+    assert status == ReverseStepStatus.INCOMPLETE
+    assert not mocked_bugzilla.update_bug.called
+
+
+def test_found_emails_are_remembered_misses_are_not(mocked_jira, fresh_email_cache):
+    from jbi import jira
+
+    service = jira.get_service()
+    mocked_jira.user.return_value = {"emailAddress": "john@mozilla.com"}
+    assert service.get_user_email("acc-john") == "john@mozilla.com"
+    assert service.get_user_email("acc-john") == "john@mozilla.com"
+    assert mocked_jira.user.call_count == 1
+
+    mocked_jira.user.return_value = {}
+    assert service.get_user_email("acc-hidden") is None
+    assert service.get_user_email("acc-hidden") is None
+    assert mocked_jira.user.call_count == 3

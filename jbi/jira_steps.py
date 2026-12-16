@@ -242,15 +242,25 @@ def _skip_on_conflict(
 def resolve_bmo_assignee(context: ReverseContext) -> Optional[str]:
     """Resolve the issue's Jira assignee to a BMO email, or `None`.
 
-    Identity map first (the only source that can name someone whose Jira
-    email is hidden), then the email in the payload. `None` means "could not
+    In order: the identity map (the only source that can name someone whose
+    Jira email is hidden), the email in the payload, then Jira's user API.
+    The last step is what makes this work in production: Jira Cloud webhooks
+    send only the `accountId`, never the email, so without the lookup no
+    assignee -- and no ASSIGNED status, which BMO only accepts with an
+    assignee -- could ever be written back. `None` means "could not
     resolve" -- never a guess.
     """
+    from jbi import jira  # imported here: jbi.jira -> jbi.models -> ... -> here
+
     fields = context.event.issue.fields if context.event.issue else None
     assignee = fields.assignee if fields else None
     if assignee is None or not assignee.accountId:
         return None
-    return get_identity_map().bmo_email_for(assignee.accountId) or assignee.emailAddress
+    return (
+        get_identity_map().bmo_email_for(assignee.accountId)
+        or assignee.emailAddress
+        or jira.get_service().get_user_email(assignee.accountId)
+    )
 
 
 def writeback_status(
