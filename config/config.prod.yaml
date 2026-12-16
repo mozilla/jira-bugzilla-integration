@@ -975,6 +975,10 @@
   parameters:
     jira_project_key: AIPLAT
     jira_inbound_enabled: true
+    # AIPLAT has no "In Review" status (the default); its review status is
+    # ENG REVIEW.
+    phabricator_review_status: ENG REVIEW
+    phabricator_changes_requested_status: In Progress
     jira_components: *create-product-component
     steps: *genai-steps
     status_map: *status-closed-map

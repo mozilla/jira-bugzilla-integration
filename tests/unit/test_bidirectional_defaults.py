@@ -12,6 +12,7 @@ from jbi.models import (
     BIDIRECTIONAL_ATTACHMENT_STEPS,
     BIDIRECTIONAL_DEFAULTS,
     PHASE2_STEPS,
+    REDUNDANT_ONBOARDED_STEP,
     ActionParams,
     ActionSteps,
 )
@@ -79,9 +80,8 @@ def test_other_step_groups_are_kept_and_extended():
     params = _params(jira_inbound_enabled=True, steps={"new": ["create_issue"]})
 
     assert params.steps.new[0] == "create_issue"
-    assert params.steps.existing[: len(ActionSteps().existing)] == (
-        ActionSteps().existing
-    )
+    kept = [s for s in ActionSteps().existing if s != REDUNDANT_ONBOARDED_STEP]
+    assert params.steps.existing[: len(kept)] == kept
     assert params.steps.attachment[-2:] == BIDIRECTIONAL_ATTACHMENT_STEPS
 
 
@@ -110,7 +110,9 @@ def test_real_configs(config_file):
     for action in actions:
         params = action.parameters
         if params.jira_inbound_enabled:
-            assert params.phabricator_review_status == "In Review"
+            # "In Review" unless the team names its own review status.
+            assert params.phabricator_review_status
+            assert REDUNDANT_ONBOARDED_STEP not in params.steps.existing
             assert params.sync_stop_label == "jbi-sync-stop"
             assert params.reverse_comment_sync_enabled is True
             for step in BIDIRECTIONAL_ATTACHMENT_STEPS:
@@ -148,8 +150,9 @@ def test_phase2_is_on_for_onboarded_actions():
 
     assert params.metabug_epics_enabled is True
     assert params.release_data_enabled is True
+    kept = [s for s in ActionSteps().existing if s != REDUNDANT_ONBOARDED_STEP]
     assert params.steps.new == [*ActionSteps().new, *PHASE2_NEW]
-    assert params.steps.existing == [*ActionSteps().existing, *PHASE2_EXISTING]
+    assert params.steps.existing == [*kept, *PHASE2_EXISTING]
 
 
 def test_phase2_is_off_for_actions_not_onboarded():
@@ -351,3 +354,23 @@ def test_new_bug_under_a_metabug_gets_epic_parent_and_release_labels(
     ]
     assert "bz-status-157-affected" in added
     assert "bz-milestone-157-branch" in added
+
+
+def test_onboarded_actions_drop_the_legacy_change_comments(action_factory):
+    """Two-way sync shows the change on the issue; the JSON comments are noise."""
+    steps = {
+        "new": ["create_issue", "add_jira_comments_for_changes"],
+        "existing": ["update_issue_summary", "add_jira_comments_for_changes"],
+    }
+    onboarded = action_factory(
+        parameters__jira_inbound_enabled=True, parameters__steps=steps
+    )
+    legacy = action_factory(parameters__steps=steps)
+
+    for group in ("new", "existing"):
+        assert "add_jira_comments_for_changes" not in getattr(
+            onboarded.parameters.steps, group
+        )
+        assert "add_jira_comments_for_changes" in getattr(
+            legacy.parameters.steps, group
+        )
