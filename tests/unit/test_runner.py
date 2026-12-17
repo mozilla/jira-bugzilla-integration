@@ -1180,6 +1180,125 @@ def test_no_suppression_when_bot_login_is_unconfigured(
     assert mocked_jira.create_issue.called
 
 
+# --- Invariant C, BMO side: JBI looks up its own login ---------------------
+
+BOT = "jira-integration@bots.tld"
+
+
+@pytest.fixture
+def own_login(mocked_bugzilla, monkeypatch):
+    """JBI's API key belongs to BOT; BUGZILLA_BOT_LOGIN is not configured."""
+    from jbi import runner
+
+    monkeypatch.setattr(runner, "_resolved_bugzilla_login", None)
+    mocked_bugzilla.whoami.return_value = {"id": 1, "name": BOT, "real_name": "JBI"}
+    yield
+    monkeypatch.setattr(runner, "_resolved_bugzilla_login", None)
+
+
+def _onboarded(action_factory):
+    return Actions(
+        root=[
+            action_factory(
+                whiteboard_tag="devtest", parameters__jira_inbound_enabled=True
+            )
+        ]
+    )
+
+
+def test_onboarded_team_ignores_jbis_own_bugzilla_change_unconfigured(
+    own_login, webhook_request_factory, action_factory, mocked_jira, mocked_bugzilla
+):
+    """Production had no BUGZILLA_BOT_LOGIN, so JBI's own writes came back:
+    ENG REVIEW bounced to In Progress, and a comment was posted per write."""
+    webhook = webhook_request_factory(event__user__login=BOT)
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    with pytest.raises(IgnoreInvalidRequestError, match="authored by JBI itself"):
+        execute_action(request=webhook, actions=_onboarded(action_factory))
+
+    assert not mocked_jira.create_issue.called
+    assert not mocked_jira.update_issue_field.called
+    assert not mocked_jira.issue_add_comment.called
+
+
+def test_a_persons_change_still_syncs_for_an_onboarded_team(
+    own_login, webhook_request_factory, action_factory, mocked_jira, mocked_bugzilla
+):
+    webhook = webhook_request_factory(
+        event__user__login="person@mozilla.com", bug__see_also=[]
+    )
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    execute_action(request=webhook, actions=_onboarded(action_factory))
+
+    assert mocked_jira.create_issue.called
+
+
+def test_teams_not_onboarded_are_untouched_by_the_looked_up_login(
+    own_login, webhook_request_factory, actions, mocked_jira, mocked_bugzilla
+):
+    """Only onboarded teams change: a one-way team still processes JBI's own
+    Bugzilla changes exactly as before."""
+    assert not any(a.parameters.jira_inbound_enabled for a in actions)
+    webhook = webhook_request_factory(event__user__login=BOT, bug__see_also=[])
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    execute_action(request=webhook, actions=actions)
+
+    assert mocked_jira.create_issue.called
+
+
+def test_a_bug_on_both_kinds_of_team_keeps_the_one_way_team(
+    own_login, webhook_request_factory, action_factory, mocked_jira, mocked_bugzilla
+):
+    actions = Actions(
+        root=[
+            action_factory(
+                whiteboard_tag="devtest", parameters__jira_inbound_enabled=True
+            ),
+            action_factory(whiteboard_tag="oneway", parameters__jira_project_key="OW"),
+        ]
+    )
+    webhook = webhook_request_factory(
+        event__user__login=BOT, bug__whiteboard="[devtest][oneway]", bug__see_also=[]
+    )
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    execute_action(request=webhook, actions=actions)
+
+    projects = {
+        c.kwargs["fields"]["project"]["key"]
+        for c in mocked_jira.create_issue.call_args_list
+    }
+    assert projects == {"OW"}
+
+
+def test_login_is_looked_up_once(
+    own_login, webhook_request_factory, action_factory, mocked_bugzilla
+):
+    webhook = webhook_request_factory(event__user__login=BOT)
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    for _ in range(3):
+        with pytest.raises(IgnoreInvalidRequestError):
+            execute_action(request=webhook, actions=_onboarded(action_factory))
+
+    assert mocked_bugzilla.whoami.call_count == 1
+
+
+def test_lookup_failure_fails_open(
+    own_login, webhook_request_factory, action_factory, mocked_jira, mocked_bugzilla
+):
+    mocked_bugzilla.whoami.side_effect = requests.ConnectionError("down")
+    webhook = webhook_request_factory(event__user__login=BOT, bug__see_also=[])
+    mocked_bugzilla.get_bug.return_value = webhook.bug
+
+    execute_action(request=webhook, actions=_onboarded(action_factory))
+
+    assert mocked_jira.create_issue.called
+
+
 # --- Restricted bugs never reach Jira (security hardening) ------------------
 
 

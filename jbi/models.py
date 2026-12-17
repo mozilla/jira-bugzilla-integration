@@ -46,6 +46,9 @@ BIDIRECTIONAL_ATTACHMENT_STEPS = [
     "sync_phabricator_review_state",
 ]
 
+# Dropped from onboarded actions: two-way sync makes these comments redundant.
+REDUNDANT_ONBOARDED_STEP = "add_jira_comments_for_changes"
+
 # Steps each Phase 2 feature needs, appended to an onboarded action's `new`
 # and `existing` lists when the feature is on and the step is not already
 # listed. Appended at the end because each needs the linked issue, which
@@ -315,6 +318,14 @@ class ActionParams(BaseModel, frozen=True):
                 current = list(steps.get(group, getattr(defaults, group)))
                 current += [step for step in extra if step not in current]
                 steps[group] = _seed_before_links(current)
+
+        # With two-way sync the Jira issue itself shows the status and
+        # assignee change, so the legacy JSON change comments are only noise:
+        # one per changed field (two identical ones when status and
+        # resolution change together), and more for JBI's own writes back.
+        for group, current in list(steps.items()):
+            if REDUNDANT_ONBOARDED_STEP in current:
+                steps[group] = [s for s in current if s != REDUNDANT_ONBOARDED_STEP]
 
         data["steps"] = steps
         return data
