@@ -16,10 +16,10 @@ CONSTANT_RETRY = getenv("DL_QUEUE_CONSTANT_RETRY", "false") == "true"
 RETRY_TIMEOUT_DAYS = getenv("DL_QUEUE_RETRY_TIMEOUT_DAYS", 7)
 CONSTANT_RETRY_SLEEP = getenv("DL_QUEUE_CONSTANT_RETRY_SLEEP", 5)
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("retry")
 logger.setLevel(logging.INFO)
 lsh = logging.StreamHandler(sys.stdout)
-lsh.setFormatter(JsonLogFormatter(logger_name=__name__))
+lsh.setFormatter(JsonLogFormatter(logger_name=logger.name))
 logger.addHandler(lsh)
 
 ACTIONS = get_actions()
