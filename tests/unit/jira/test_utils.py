@@ -72,6 +72,13 @@ def test_markdown_to_jira_with_malformed_input():
         ("aaaaaa", "aaaaa", 5),
         ("aaaaa ", "aaaaa", 5),
         ("`fo` `fo`", "{{fo}}", 9),
+        ("😀😀😀", "😀😀", 5),
+        ("a😀b", "a", 2),
+        ("😀", "", 1),
+        ("😀 aa😀", "😀", 6),
+        ("é漢", "é漢", 2),
+        ("😀a", "😀a", 3),
+        ("😀", "😀", 0),
     ],
 )
 def test_markdown_to_jira_with_max_chars(markdown, expected, max_length):
