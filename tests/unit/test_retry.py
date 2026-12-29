@@ -1,8 +1,13 @@
+import json
+import logging
+import runpy
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from jbi import retry
 from jbi.errors import IgnoreInvalidRequestError
 from jbi.retry import RETRY_TIMEOUT_DAYS, retry_failed
 from jbi.runner import execute_action
@@ -204,3 +209,21 @@ async def test_original_rid_is_put_in_retry_logs(
     assert (await dl_queue.size()) == 1, "an event still in queue"
     logged = [r for r in caplog.records if r.name == "jbi.runner"]
     assert logged[0].rid == original_rid, "logs of retry have original request id"
+
+
+def test_retry_cli_uses_stable_logger_name(capsys, monkeypatch, mock_queue):
+    mock_queue.retrieve.return_value = {}
+    monkeypatch.setenv("DL_QUEUE_CONSTANT_RETRY", "false")
+
+    # The retry service runs as __main__, not as an imported module.
+    with (
+        mock.patch("jbi.configuration.get_actions", return_value=[]),
+        mock.patch("jbi.queue.get_dl_queue", return_value=mock_queue),
+        mock.patch.object(logging, "getLogger", side_effect=logging.Logger),
+    ):
+        runpy.run_path(str(Path(retry.__file__)), run_name="__main__")
+
+    record = json.loads(capsys.readouterr().out)
+    assert record["Logger"] == "retry"
+    assert record["Type"] == "retry"
+    assert record["Fields"]["msg"] == "event queue processing complete"
