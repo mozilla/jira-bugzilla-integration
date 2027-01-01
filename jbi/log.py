@@ -2,13 +2,31 @@
 Dedicated module for logging configuration and setup
 """
 
+import json
 import logging
 import logging.config
 import sys
+from datetime import date, datetime, time
+
+from dockerflow.logging import MozlogFormatter, SafeJSONEncoder
 
 from jbi.environment import get_settings
 
 settings = get_settings()
+
+
+class _ISODateJSONEncoder(SafeJSONEncoder):
+    def default(self, value: object) -> object:
+        if isinstance(value, (datetime, date, time)):
+            return value.isoformat()
+        return super().default(value)
+
+
+class JBIJsonLogFormatter(MozlogFormatter):
+    """Preserve the Mozlog schema while serializing dates as ISO strings."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return json.dumps(self.convert_record(record), cls=_ISODateJSONEncoder)
 
 
 CONFIG = {
@@ -21,7 +39,7 @@ CONFIG = {
     },
     "formatters": {
         "mozlog_json": {
-            "()": "dockerflow.logging.JsonLogFormatter",
+            "()": "jbi.log.JBIJsonLogFormatter",
             "logger_name": "jbi",
         },
         "text": {
